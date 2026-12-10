@@ -1890,8 +1890,8 @@ private struct DraggableFABOverlay: UIViewRepresentable {
 
     final class Coordinator: NSObject {
         private let diameter: CGFloat = 56
-        // 24pt from the side of the screen on every device, clear of its rounded corners.
-        private let horizontalMargin: CGFloat = 24
+        // 16pt from the side of the screen on every device.
+        private let horizontalMargin: CGFloat = 16
         private let topMargin: CGFloat = 8
         private let bottomMargin: CGFloat = 2
         private let position: Binding<CGPoint?>
