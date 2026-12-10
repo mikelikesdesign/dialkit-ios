@@ -41,20 +41,46 @@ final class DialSaveClient: ObservableObject {
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             let endpoint = results.first?.endpoint
             Task { @MainActor in
-                self?.serviceEndpoint = endpoint
-                self?.updateAvailability()
+                self?.browseResultsChanged(endpoint)
             }
         }
         browser.stateUpdateHandler = { [weak self] state in
             if case .failed = state {
                 Task { @MainActor in
-                    self?.serviceEndpoint = nil
-                    self?.updateAvailability()
+                    self?.restartBrowsing()
                 }
             }
         }
         browser.start(queue: .main)
         self.browser = browser
+    }
+
+    /// Bonjour can drop a service for a moment, for example while the phone's Wi-Fi
+    /// saves power right after a save. Keep Save showing while the helper still answers.
+    private func browseResultsChanged(_ endpoint: NWEndpoint?) {
+        if let endpoint {
+            serviceEndpoint = endpoint
+            updateAvailability()
+            return
+        }
+        guard let last = serviceEndpoint else { return }
+        Task {
+            let reply = try? await Self.exchange(DialSourceRequest(op: "hello"), with: last, timeout: 2)
+            if reply?.ok != true, serviceEndpoint == last {
+                serviceEndpoint = nil
+                updateAvailability()
+            }
+        }
+    }
+
+    /// Start a fresh browser after the old one failed, so Save comes back by itself.
+    private func restartBrowsing() {
+        browser?.cancel()
+        browser = nil
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if browser == nil { startBrowsing() }
+        }
     }
 
     private var localEndpoint: NWEndpoint? {
