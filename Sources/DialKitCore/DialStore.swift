@@ -30,7 +30,7 @@ package final class AnyDialPanelBox: ObservableObject, Identifiable {
     private var keyedCopyTextProvider: ((Set<String>) -> String)?
     private var sourceEditsProvider: (() -> [DialSourceEdit])?
     private var hasSourceChangesProvider: (() -> Bool)?
-    private var markSourceSavedHandler: ((Set<String>) -> Void)?
+    private var markSourceSavedHandler: (([DialSourceEdit]) -> Void)?
     package private(set) var sourceSite: DialSourceSite?
     package private(set) var modelTypeName = ""
     private var cancellable: AnyCancellable?
@@ -50,7 +50,7 @@ package final class AnyDialPanelBox: ObservableObject, Identifiable {
     package func copyInstructionText(keys: Set<String>) -> String { keyedCopyTextProvider?(keys) ?? "" }
     package var sourceEdits: [DialSourceEdit] { sourceEditsProvider?() ?? [] }
     package var hasSourceChanges: Bool { hasSourceChangesProvider?() ?? false }
-    package func markSourceSaved(keys: Set<String>) { markSourceSavedHandler?(keys) }
+    package func markSourceSaved(_ edits: [DialSourceEdit]) { markSourceSavedHandler?(edits) }
 
     package func accordionExpanded(for id: String, default defaultValue: Bool) -> Bool {
         if let stored = accordionExpandedStates[id] {
@@ -103,7 +103,7 @@ package final class AnyDialPanelBox: ObservableObject, Identifiable {
         keyedCopyTextProvider = { [weak state] keys in state?.copyInstructionText(keys: keys) ?? "" }
         sourceEditsProvider = { [weak state] in state?.sourceEdits() ?? [] }
         hasSourceChangesProvider = { [weak state] in state?.hasSourceChanges ?? false }
-        markSourceSavedHandler = { [weak state] keys in state?.markSourceSaved(keys: keys) }
+        markSourceSavedHandler = { [weak state] edits in state?.markSourceSaved(edits) }
         sourceSite = state.sourceSite
         modelTypeName = state.modelTypeName
         cancellable = state.objectWillChange.sink { [weak self] _ in

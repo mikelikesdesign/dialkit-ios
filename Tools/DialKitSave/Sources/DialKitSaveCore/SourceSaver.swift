@@ -27,6 +27,8 @@ public final class SourceSaver {
         public var results: [SaveResult]
         /// Files written, relative to the root.
         public var files: [String]
+        /// The panel's file isn't in this helper's project; another helper may own it.
+        public var outsideProject = false
     }
 
     // MARK: - Applying a request
@@ -37,6 +39,7 @@ public final class SourceSaver {
         var results: [SaveResult] = []
 
         var typeName = Self.simpleTypeName(request.type ?? "")
+        session.modelQualifier = Self.enclosingTypes(request.type ?? "")
         var siteFile: ParsedFile?
         var initialCall: FunctionCallExprSyntax?
         var initialProblem: String?
@@ -47,7 +50,7 @@ public final class SourceSaver {
         if let path = request.file {
             let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
             if !contains(url) {
-                initialProblem = "\(url.lastPathComponent) isn't inside the folder dialkit-save is watching"
+                return Outcome(results: [], files: [], outsideProject: true)
             } else if let parsed = session.parsed(url) {
                 siteFile = parsed
                 if let call = Self.panelCall(in: parsed, line: request.line ?? 0) {
@@ -91,7 +94,8 @@ public final class SourceSaver {
                 continue
             }
             results += session.writeDefault(edit.new, old: edit.old, property: edit.key, ofType: typeName,
-                                            preferring: siteFile, key: edit.key, path: edit.key)
+                                            preferring: siteFile, key: edit.key, path: edit.key,
+                                            qualifier: session.modelQualifier)
         }
 
         let written = session.commit()
@@ -142,6 +146,16 @@ public final class SourceSaver {
 
     // MARK: - Syntax helpers
 
+    /// The types a model is nested in, from `String(reflecting:)` such as
+    /// `MyApp.Settings.Config` → `["Settings"]`. The first component is the module.
+    static func enclosingTypes(_ name: String) -> [String]? {
+        let withoutGenerics = name.split(separator: "<").first.map(String.init) ?? name
+        guard !withoutGenerics.contains("(") else { return nil }
+        let parts = withoutGenerics.split(separator: ".").map(String.init)
+        guard parts.count >= 2 else { return nil }
+        return Array(parts.dropFirst().dropLast())
+    }
+
     static func simpleTypeName(_ name: String) -> String {
         let withoutGenerics = name.split(separator: "<").first.map(String.init) ?? name
         return withoutGenerics.split(separator: ".").last.map(String.init) ?? withoutGenerics
@@ -175,7 +189,7 @@ public final class SourceSaver {
         }) {
             return spanning
         }
-        return calls.count == 1 ? calls[0] : nil
+        return nil
     }
 }
 
@@ -201,6 +215,8 @@ private final class Session {
     private var typeCache: [String: TypeLookup] = [:]
     /// Which file each saved path was written to, to report write failures.
     var fileForResult: [String: URL] = [:]
+    /// Where the panel's model type is nested, so `Settings.Config` isn't confused with `Badge.Config`.
+    var modelQualifier: [String]?
 
     init(saver: SourceSaver) {
         self.saver = saver
@@ -224,11 +240,12 @@ private final class Session {
         case ambiguous([String])
     }
 
-    func lookup(type name: String, preferring preferred: ParsedFile?) -> TypeLookup {
-        if let preferred, let members = Self.members(of: name, in: preferred.tree), members.count == 1 {
+    func lookup(type name: String, preferring preferred: ParsedFile?, qualifier: [String]? = nil) -> TypeLookup {
+        let cacheKey = ((qualifier ?? []) + [name]).joined(separator: ".")
+        if let preferred, let members = Self.members(of: name, in: preferred.tree, qualifier: qualifier), members.count == 1 {
             return .found(preferred, members[0])
         }
-        if let cached = typeCache[name] { return cached }
+        if let cached = typeCache[cacheKey] { return cached }
         if projectFiles == nil { projectFiles = saver.swiftFiles() }
         var matches: [(ParsedFile, MemberBlockSyntax)] = []
         for url in projectFiles ?? [] {
@@ -238,7 +255,7 @@ private final class Session {
                   let text = String(data: data, encoding: .utf8),
                   text.contains(name),
                   let file = parsed(url),
-                  let members = Self.members(of: name, in: file.tree) else { continue }
+                  let members = Self.members(of: name, in: file.tree, qualifier: qualifier) else { continue }
             matches += members.map { (file, $0) }
         }
         let result: TypeLookup
@@ -247,14 +264,16 @@ private final class Session {
         case 1: result = .found(matches[0].0, matches[0].1)
         default: result = .ambiguous(matches.map { saver.relativePath($0.0.url) })
         }
-        typeCache[name] = result
+        typeCache[cacheKey] = result
         return result
     }
 
-    static func members(of name: String, in tree: SourceFileSyntax) -> [MemberBlockSyntax]? {
+    /// Declarations of `name`; with a qualifier, only those nested exactly in those types.
+    static func members(of name: String, in tree: SourceFileSyntax, qualifier: [String]? = nil) -> [MemberBlockSyntax]? {
         let finder = TypeFinder(name: name)
         finder.walk(tree)
-        return finder.found.isEmpty ? nil : finder.found
+        let found = finder.found.filter { qualifier == nil || $0.enclosing == qualifier! }.map(\.members)
+        return found.isEmpty ? nil : found
     }
 
     /// The `var name ... = value` binding of a property in a member block.
@@ -274,8 +293,9 @@ private final class Session {
     // MARK: Writing values
 
     func writeDefault(_ new: JSONValue, old: JSONValue, property: String, ofType typeName: String,
-                      preferring preferred: ParsedFile?, key: String, path: String) -> [SaveResult] {
-        switch lookup(type: typeName, preferring: preferred) {
+                      preferring preferred: ParsedFile?, key: String, path: String,
+                      qualifier: [String]? = nil) -> [SaveResult] {
+        switch lookup(type: typeName, preferring: preferred, qualifier: qualifier) {
         case .missing:
             return [SaveResult(key: key, path: path, saved: false,
                                reason: "couldn't find `\(typeName)` in your code")]
@@ -522,7 +542,9 @@ private final class CallFinder: SyntaxVisitor {
     override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
         let called = node.calledExpression.trimmedDescription
         let base = called.split(separator: "<").first.map(String.init) ?? called
-        if base == "DialPanelState" || base.hasSuffix(".DialPanelState") {
+        let labels = Set(node.arguments.compactMap { $0.label?.text })
+        if base == "DialPanelState" || base.hasSuffix(".DialPanelState")
+            || (labels.contains("initial") && labels.contains("controls")) {
             calls.append(node)
         }
         return .visitChildren
@@ -531,20 +553,45 @@ private final class CallFinder: SyntaxVisitor {
 
 private final class TypeFinder: SyntaxVisitor {
     let name: String
-    var found: [MemberBlockSyntax] = []
+    var found: [(members: MemberBlockSyntax, enclosing: [String])] = []
+    private var stack: [String] = []
 
     init(name: String) {
         self.name = name
         super.init(viewMode: .sourceAccurate)
     }
 
-    override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind {
-        if node.name.text == name { found.append(node.memberBlock) }
-        return .visitChildren
+    private func enter(_ typeName: String, _ members: MemberBlockSyntax?) {
+        if typeName == name, let members { found.append((members, stack)) }
+        stack.append(typeName)
     }
 
-    override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
-        if node.name.text == name { found.append(node.memberBlock) }
+    override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind {
+        enter(node.name.text, node.memberBlock)
         return .visitChildren
+    }
+    override func visitPost(_ node: StructDeclSyntax) { stack.removeLast() }
+
+    override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
+        enter(node.name.text, node.memberBlock)
+        return .visitChildren
+    }
+    override func visitPost(_ node: ClassDeclSyntax) { stack.removeLast() }
+
+    override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind {
+        enter(node.name.text, nil)
+        return .visitChildren
+    }
+    override func visitPost(_ node: EnumDeclSyntax) { stack.removeLast() }
+
+    override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind {
+        // `extension Settings { struct Config {} }` nests Config in Settings.
+        let extended = node.extendedType.trimmedDescription.split(separator: ".").map(String.init)
+        stack.append(contentsOf: extended)
+        return .visitChildren
+    }
+    override func visitPost(_ node: ExtensionDeclSyntax) {
+        let count = node.extendedType.trimmedDescription.split(separator: ".").count
+        stack.removeLast(count)
     }
 }

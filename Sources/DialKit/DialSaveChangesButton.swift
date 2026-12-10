@@ -57,6 +57,10 @@ struct DialCopyAndSaveButtons: View {
                 copyButton(wide: true)
             }
         }
+        // Appear with the rest of the drawer. Without this, the buttons' first layout (and
+        // Save showing up once the helper answers) picked up the drawer's open animation
+        // and slid in. The labels' own state animations below still run.
+        .transaction { $0.animation = nil }
         .onAppear { client.start() }
         .onDisappear {
             resetTask?.cancel()
@@ -188,7 +192,7 @@ struct DialCopyAndSaveButtons: View {
             let forKey = results.filter { $0.key == key }
             return !forKey.isEmpty && forKey.allSatisfy(\.saved)
         }
-        panel.markSourceSaved(keys: savedKeys)
+        panel.markSourceSaved(edits.filter { savedKeys.contains($0.key) })
 
         let written = results.filter(\.saved).count
         let skipped = results.filter { !$0.saved }

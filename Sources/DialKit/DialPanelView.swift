@@ -215,7 +215,8 @@ package let dialDrawerContentInset: CGFloat = 12
 package let dialDrawerHorizontalInset: CGFloat = 8
 package let dialDrawerToolbarBottomPadding: CGFloat = 6
 /// New version and the grid button sit in their own row under the toolbar, like web's gallery row.
-package let dialVersionsRowHeight: CGFloat = 44
+/// A 1pt divider, 6pt of space, then the 44pt buttons.
+package let dialVersionsRowHeight: CGFloat = 1 + 6 + 44
 package let dialVersionsRowBottomPadding: CGFloat = 6
 package let dialVersionsRowSectionHeight: CGFloat = dialVersionsRowHeight + dialVersionsRowBottomPadding
 
@@ -1436,6 +1437,16 @@ private struct DialPanelControlsView: View {
 
     /// New version and the grid button, at the top of the versions area like web's gallery row.
     private var versionsRow: some View {
+        VStack(spacing: 6) {
+            // The hairline between Save/Copy and the versions, as on web.
+            Rectangle()
+                .fill(DialTheme.border)
+                .frame(height: 1)
+            versionButtons
+        }
+    }
+
+    private var versionButtons: some View {
         HStack(spacing: 6) {
             Button {
                 captureCurrentVersion()
@@ -1879,8 +1890,8 @@ private struct DraggableFABOverlay: UIViewRepresentable {
 
     final class Coordinator: NSObject {
         private let diameter: CGFloat = 56
-        // Keep the button clear of the screen's rounded corners and edge.
-        private let horizontalMargin: CGFloat = 20
+        // 24pt from the side of the screen on every device, clear of its rounded corners.
+        private let horizontalMargin: CGFloat = 24
         private let topMargin: CGFloat = 8
         private let bottomMargin: CGFloat = 2
         private let position: Binding<CGPoint?>
@@ -1895,6 +1906,8 @@ private struct DraggableFABOverlay: UIViewRepresentable {
         private var currentCenter: CGPoint?
         private var lastContainerSize: CGSize = .zero
         private var isPanning = false
+        /// Set once someone drags the button; until then it always sits at its default spot.
+        private var userMoved = false
 
         init(position: Binding<CGPoint?>, initialPosition: DialPosition, action: @escaping () -> Void) {
             self.position = position
@@ -1951,8 +1964,11 @@ private struct DraggableFABOverlay: UIViewRepresentable {
                 topMargin: topMargin,
                 bottomMargin: bottomMargin
             )
+            // Until someone drags the button, place it from the current size every time. The
+            // first layout can run before the container has its final size; reusing that
+            // first spot left the button stranded toward the middle on some iPhones.
             let targetCenter = dialClampedFABCenter(
-                currentCenter ?? position.wrappedValue ?? defaultCenter,
+                (userMoved ? currentCenter : nil) ?? position.wrappedValue ?? defaultCenter,
                 in: effectiveContainerSize,
                 safeAreaInsets: safeAreaInsets,
                 diameter: diameter,
@@ -1987,6 +2003,7 @@ private struct DraggableFABOverlay: UIViewRepresentable {
             switch recognizer.state {
             case .began:
                 isPanning = true
+                userMoved = true
                 panStartCenter = fabView.center
                 currentCenter = fabView.center
                 animateDragging(true, on: fabView)

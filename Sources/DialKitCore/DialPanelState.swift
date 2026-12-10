@@ -23,6 +23,8 @@ public final class DialPanelState<Model: Codable & Equatable>: ObservableObject,
     private var baseValues: Model
     /// The values your code declares, so Save changes writes only what differs.
     private var sourceDefaults: Model
+    /// The initial value the code passed, to tell a real change apart from a repeat configure.
+    private var codeInitial: Model
     /// Where this panel was created in your code, recorded automatically.
     public let sourceSite: DialSourceSite
     private var thumbnails: [UUID?: Data] = [:]
@@ -95,6 +97,7 @@ public final class DialPanelState<Model: Codable & Equatable>: ObservableObject,
         self.values = normalizedInitial
         self.baseValues = normalizedInitial
         self.sourceDefaults = normalizedInitial
+        self.codeInitial = normalizedInitial
         self.presets = []
         self.activePresetID = nil
         self.onAction = onAction
@@ -175,8 +178,11 @@ public final class DialPanelState<Model: Codable & Equatable>: ObservableObject,
         }
         self.controls = controls
         self.baseValues = nextBase
-        if initial != nil {
+        // Re-running configure with the same code value (e.g. from onAppear) must not forget
+        // values saved since launch; only a different initial value from code replaces them.
+        if initial != nil, normalizedFallback != codeInitial {
             self.sourceDefaults = normalizedFallback
+            self.codeInitial = normalizedFallback
         }
         self.presets = nextPresets
         if let name {
@@ -327,8 +333,10 @@ public final class DialPanelState<Model: Codable & Equatable>: ObservableObject,
     }
 
     /// The model's type name, which the Save changes helper looks up in your code.
+    /// The model's full type name, such as `MyApp.Settings.Config`, so the helper can tell
+    /// apart nested types that share a short name.
     package var modelTypeName: String {
-        String(describing: Model.self)
+        String(reflecting: Model.self)
     }
 
     /// Top-level properties whose current values differ from your code.
@@ -342,16 +350,16 @@ public final class DialPanelState<Model: Codable & Equatable>: ObservableObject,
         dialSourceEdits(values: values, defaults: sourceDefaults)
     }
 
-    /// Record that the helper wrote these keys, so they no longer count as changes.
-    package func markSourceSaved(keys: Set<String>) {
-        guard !keys.isEmpty else { return }
-        let changed = Set(sourceEdits().map(\.key))
-        if changed.isSubset(of: keys) {
-            sourceDefaults = values
-        } else if let merged = dialMergingSavedKeys(keys, from: values, into: sourceDefaults) {
+    /// Record what the helper wrote: the values that were sent, not the current ones,
+    /// which may have moved on while the save was in flight.
+    package func markSourceSaved(_ edits: [DialSourceEdit]) {
+        guard !edits.isEmpty,
+              case var .object(fields)? = DialJSON(encoding: sourceDefaults) else { return }
+        for edit in edits { fields[edit.key] = edit.new }
+        if let merged = DialJSON.object(fields).decode(as: Model.self) {
             sourceDefaults = merged
+            objectWillChange.send()
         }
-        objectWillChange.send()
     }
 
     package var nextPresetName: String {

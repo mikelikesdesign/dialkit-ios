@@ -74,5 +74,10 @@ public struct DialRoot: View {
                 )
             }
         }
+        .onAppear {
+            // Look for dialkit-save before the drawer first opens, so Save is already
+            // in place instead of appearing a moment later.
+            DialSaveClient.shared.start()
+        }
     }
 }

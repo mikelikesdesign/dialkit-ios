@@ -13,12 +13,17 @@ final class DialSaveClient: ObservableObject {
 
     static let serviceType = "_dialkit-save._tcp"
     static let defaultPort: UInt16 = 47474
+    /// A large project can take a while to search; don't report a failure for a save that's still working.
+    static let saveTimeout: TimeInterval = 30
 
     /// True while a helper is reachable. The panel shows Save changes only then.
     @Published private(set) var isAvailable = false
 
     private var browser: NWBrowser?
     private var serviceEndpoint: NWEndpoint?
+    /// Every helper Bonjour sees. With two Macs on one network, the one that owns the
+    /// panel's file is the one to use.
+    private var serviceEndpoints: [NWEndpoint] = []
     private var localHelperFound = false
     private var started = false
 
@@ -39,9 +44,10 @@ final class DialSaveClient: ObservableObject {
     private func startBrowsing() {
         let browser = NWBrowser(for: .bonjour(type: Self.serviceType, domain: nil), using: .tcp)
         browser.browseResultsChangedHandler = { [weak self] results, _ in
-            let endpoint = results.first?.endpoint
+            let endpoints = results.map(\.endpoint)
             Task { @MainActor in
-                self?.browseResultsChanged(endpoint)
+                self?.serviceEndpoints = endpoints
+                self?.browseResultsChanged(endpoints.first)
             }
         }
         browser.stateUpdateHandler = { [weak self] state in
@@ -59,6 +65,8 @@ final class DialSaveClient: ObservableObject {
     /// saves power right after a save. Keep Save showing while the helper still answers.
     private func browseResultsChanged(_ endpoint: NWEndpoint?) {
         if let endpoint {
+            // Keep a helper that already worked if it's still listed.
+            if let current = serviceEndpoint, serviceEndpoints.contains(current) { return }
             serviceEndpoint = endpoint
             updateAvailability()
             return
@@ -109,22 +117,35 @@ final class DialSaveClient: ObservableObject {
     func send(_ request: DialSourceRequest) async throws -> DialSourceReply {
         if let localEndpoint {
             do {
-                return try await Self.exchange(request, with: localEndpoint, timeout: 10)
+                return try await Self.exchange(request, with: localEndpoint, timeout: Self.saveTimeout)
             } catch {
                 localHelperFound = false
                 updateAvailability()
                 throw error
             }
         }
-        guard let serviceEndpoint else { throw DialSaveError.helperNotFound }
-        return try await Self.exchange(request, with: serviceEndpoint, timeout: 10)
+        guard let first = serviceEndpoint else { throw DialSaveError.helperNotFound }
+        // Try the helper that last worked, then any other one on the network. A helper
+        // answers "outside" when the panel's file isn't in its project.
+        var candidates = [first] + serviceEndpoints.filter { $0 != first }
+        var lastReply: DialSourceReply?
+        while !candidates.isEmpty {
+            let endpoint = candidates.removeFirst()
+            let reply = try await Self.exchange(request, with: endpoint, timeout: Self.saveTimeout)
+            if reply.error == DialSourceReply.outsideProject {
+                lastReply = reply
+                continue
+            }
+            serviceEndpoint = endpoint
+            return reply
+        }
+        return lastReply ?? DialSourceReply(error: "No dialkit-save on this network is watching this project.")
     }
 
     /// One JSON line out, one JSON line back.
     private nonisolated static func exchange(_ request: DialSourceRequest, with endpoint: NWEndpoint,
                                              timeout: TimeInterval) async throws -> DialSourceReply {
-        var payload = try JSONEncoder().encode(request)
-        payload.append(0x0A)
+        let payload = try JSONEncoder().encode(request) + Data([0x0A])
         let connection = NWConnection(to: endpoint, using: .tcp)
         let queue = DispatchQueue(label: "DialKit.saveChanges")
         let data: Data = try await withCheckedThrowingContinuation { continuation in

@@ -166,7 +166,8 @@ final class SourceSaverTests: XCTestCase {
         let outcome = apply(file: outside, line: 1, type: "CardModel", [
             SaveEdit(key: "cornerRadius", old: .number(1), new: .number(2)),
         ])
-        XCTAssertEqual(outcome.results.map(\.saved), [false])
+        XCTAssertTrue(outcome.outsideProject)
+        XCTAssertTrue(outcome.results.isEmpty)
         XCTAssertTrue(try String(contentsOf: outside, encoding: .utf8).contains("cornerRadius: 1)"))
     }
 
@@ -191,6 +192,45 @@ final class SourceSaverTests: XCTestCase {
         ])
         XCTAssertEqual(noCall.results.map(\.saved), [false])
         XCTAssertTrue(try read("Config.swift").contains("https://example.com"))
+    }
+
+    func testTellsApartNestedTypesWithTheSameName() throws {
+        try write("Models.swift", """
+        enum Settings {
+            struct Config: Codable, Equatable { var size = 1.0 }
+        }
+        enum Badge {
+            struct Config: Codable, Equatable { var size = 2.0 }
+        }
+        """)
+        let view = try write("View.swift", "let dial = DialPanelState(name: \"B\", initial: Badge.Config(), controls: [])\n")
+        let outcome = apply(file: view, line: 1, type: "DemoApp.Badge.Config", [
+            SaveEdit(key: "size", old: .number(2), new: .number(3)),
+        ])
+        XCTAssertTrue(outcome.results.allSatisfy(\.saved), "\(outcome.results)")
+        let text = try read("Models.swift")
+        XCTAssertTrue(text.contains("struct Config: Codable, Equatable { var size = 1.0 }"), text)
+        XCTAssertTrue(text.contains("struct Config: Codable, Equatable { var size = 3.0 }"), text)
+    }
+
+    func testPicksThePanelOnTheRequestedLineOnly() throws {
+        try write("Model.swift", "struct CardModel: Codable, Equatable { var radius = 1.0 }\n")
+        let view = try write("View.swift", """
+        let first = DialPanelState(name: "A", initial: CardModel(radius: 5), controls: [])
+        let second: DialPanelState<CardModel> = .init(name: "B", initial: CardModel(radius: 7), controls: [])
+        """)
+        let outcome = apply(file: view, line: 2, type: "CardModel", [
+            SaveEdit(key: "radius", old: .number(7), new: .number(8)),
+        ])
+        XCTAssertTrue(outcome.results.allSatisfy(\.saved), "\(outcome.results)")
+        let text = try read("View.swift")
+        XCTAssertTrue(text.contains("CardModel(radius: 5)"), text)
+        XCTAssertTrue(text.contains("CardModel(radius: 8)"), text)
+
+        let missing = apply(file: view, line: 9, type: "CardModel", [
+            SaveEdit(key: "radius", old: .number(5), new: .number(6)),
+        ])
+        XCTAssertEqual(missing.results.map(\.saved), [false])
     }
 
     func testIgnoresBuildFolders() throws {

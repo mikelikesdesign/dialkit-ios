@@ -19,7 +19,7 @@ final class DialSourceSaveTests: XCTestCase {
         let state = DialPanelState(name: "Card", initial: Model(), controls: [])
         XCTAssertEqual(state.sourceSite.file, #filePath)
         XCTAssertEqual(state.sourceSite.line, line)
-        XCTAssertEqual(state.modelTypeName, "Model")
+        XCTAssertTrue(state.modelTypeName.hasSuffix("DialSourceSaveTests.Model"), state.modelTypeName)
     }
 
     func testEditsListOnlyChangedTopLevelValues() {
@@ -34,16 +34,36 @@ final class DialSourceSaveTests: XCTestCase {
         XCTAssertEqual(edits.first?.new, .number(18))
     }
 
-    func testSavedKeysStopCountingAsChanges() {
+    func testSavedValuesStopCountingAsChanges() {
         let state = DialPanelState(name: "Card", initial: Model(), controls: [])
         state.values.radius = 18
         state.values.title = "New"
 
-        state.markSourceSaved(keys: ["radius"])
+        let edits = state.sourceEdits()
+        state.markSourceSaved(edits.filter { $0.key == "radius" })
         XCTAssertEqual(state.sourceEdits().map(\.key), ["title"])
 
-        state.markSourceSaved(keys: ["title"])
+        state.markSourceSaved(state.sourceEdits())
         XCTAssertTrue(state.sourceEdits().isEmpty)
+        XCTAssertFalse(state.hasSourceChanges)
+    }
+
+    func testAnEditDuringASaveStaysUnsaved() {
+        let state = DialPanelState(name: "Card", initial: Model(), controls: [])
+        state.values.radius = 18
+        let sent = state.sourceEdits()
+        state.values.radius = 22          // moved while "Saving…" was showing
+        state.markSourceSaved(sent)
+        XCTAssertEqual(state.sourceEdits().first?.old, .number(18))
+        XCTAssertEqual(state.sourceEdits().first?.new, .number(22))
+    }
+
+    func testRepeatedConfigureKeepsSavedValues() {
+        let state = DialPanelState(name: "Card", initial: Model(), controls: [])
+        state.values.radius = 18
+        state.markSourceSaved(state.sourceEdits())
+        state.configure(initial: Model(), controls: [])
+        XCTAssertFalse(state.hasSourceChanges)
     }
 
     func testStoreBoxExposesSaveDetails() {
@@ -52,7 +72,7 @@ final class DialSourceSaveTests: XCTestCase {
         state.values.radius = 10
         XCTAssertEqual(box?.sourceEdits.map(\.key), ["radius"])
         XCTAssertEqual(box?.sourceSite, state.sourceSite)
-        XCTAssertEqual(box?.modelTypeName, "Model")
+        XCTAssertTrue(box?.modelTypeName.hasSuffix(".Model") == true)
     }
 
     func testCopyPromptCanBeLimitedToSkippedKeys() {

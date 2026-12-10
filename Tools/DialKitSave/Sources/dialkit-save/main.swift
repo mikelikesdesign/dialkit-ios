@@ -183,6 +183,8 @@ final class Server {
             return SaveReply(ok: true)
         case "apply":
             let outcome = saver.apply(request)
+            // Another helper on the network may own this panel's project; the app tries it next.
+            if outcome.outsideProject { return SaveReply(error: "outside") }
             log(outcome, panel: request.panel)
             return SaveReply(ok: true, results: outcome.results, files: outcome.files)
         default:

@@ -114,6 +114,9 @@ package struct DialSourceReply: Codable, Sendable {
         }
     }
 
+    /// The error a helper sends when the panel's file isn't in the project it watches.
+    package static let outsideProject = "outside"
+
     package var ok: Bool?
     /// A message to show when the helper couldn't handle the request.
     package var error: String?
