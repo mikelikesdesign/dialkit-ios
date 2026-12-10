@@ -79,17 +79,15 @@ package struct DialSourceEdit: Equatable, Codable, Sendable {
 package struct DialSourceRequest: Codable, Sendable {
     package var v = 1
     package var op: String
-    package var code: String?
     package var file: String?
     package var line: Int?
     package var type: String?
     package var panel: String?
     package var edits: [DialSourceEdit]?
 
-    package init(op: String, code: String? = nil, file: String? = nil, line: Int? = nil,
+    package init(op: String, file: String? = nil, line: Int? = nil,
                  type: String? = nil, panel: String? = nil, edits: [DialSourceEdit]? = nil) {
         self.op = op
-        self.code = code
         self.file = file
         self.line = line
         self.type = type
@@ -117,7 +115,7 @@ package struct DialSourceReply: Codable, Sendable {
     }
 
     package var ok: Bool?
-    /// `pair` when a phone needs the pairing code, `locked` after too many wrong codes.
+    /// A message to show when the helper couldn't handle the request.
     package var error: String?
     package var results: [Result]?
     package var files: [String]?

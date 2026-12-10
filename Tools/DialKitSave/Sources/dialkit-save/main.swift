@@ -7,8 +7,8 @@ import Network
 //   dialkit-save [--root <folder>] [--port <port>] [--no-lan]
 //
 // Run it from your app's project folder while you work. The Simulator connects over
-// this Mac's loopback. A phone on the same Wi-Fi finds it with Bonjour and pairs once
-// with the code printed below.
+// this Mac's loopback; a phone on the same Wi-Fi finds it with Bonjour. It only ever
+// replaces literal values in .swift files under --root, and prints every save.
 
 setvbuf(stdout, nil, _IOLBF, 0)
 
@@ -52,69 +52,12 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
-// MARK: - Pairing code
-
-/// A six-digit code, kept in ~/.dialkit/save-code so a phone pairs only once.
-func pairingCode() -> String {
-    let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".dialkit", isDirectory: true)
-    let file = folder.appendingPathComponent("save-code")
-    if let saved = try? String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
-       saved.count == 6, saved.allSatisfy(\.isNumber) {
-        return saved
-    }
-    let code = String(format: "%06d", Int.random(in: 0...999_999))
-    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
-                                             attributes: [.posixPermissions: 0o700])
-    FileManager.default.createFile(atPath: file.path, contents: Data(code.utf8), attributes: [.posixPermissions: 0o600])
-    return code
-}
-
-// MARK: - Who is connecting
-
-/// This Mac's own addresses. The Simulator can reach the helper through any of them.
-func ownAddresses() -> Set<String> {
-    var addresses: Set<String> = ["127.0.0.1", "::1"]
-    var pointer: UnsafeMutablePointer<ifaddrs>?
-    guard getifaddrs(&pointer) == 0, let first = pointer else { return addresses }
-    defer { freeifaddrs(pointer) }
-    for entry in sequence(first: first, next: { $0.pointee.ifa_next }) {
-        guard let address = entry.pointee.ifa_addr else { continue }
-        let family = address.pointee.sa_family
-        guard family == UInt8(AF_INET) || family == UInt8(AF_INET6) else { continue }
-        var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-        let length = socklen_t(family == UInt8(AF_INET) ? MemoryLayout<sockaddr_in>.size : MemoryLayout<sockaddr_in6>.size)
-        if getnameinfo(address, length, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
-            addresses.insert(normalize(String(cString: host)))
-        }
-    }
-    return addresses
-}
-
-func normalize(_ address: String) -> String {
-    var value = address
-    if let percent = value.firstIndex(of: "%") { value = String(value[..<percent]) }
-    if value.hasPrefix("::ffff:") { value = String(value.dropFirst(7)) }
-    return value.lowercased()
-}
-
-func remoteAddress(of connection: NWConnection) -> String? {
-    guard case let .hostPort(host, _) = connection.endpoint else { return nil }
-    switch host {
-    case let .ipv4(address): return normalize("\(address)")
-    case let .ipv6(address): return normalize("\(address)")
-    case let .name(name, _): return normalize(name)
-    @unknown default: return nil
-    }
-}
-
 // MARK: - Server
 
 final class Server {
     let options: Options
     let saver: SourceSaver
-    let code: String
     let queue = DispatchQueue(label: "dialkit-save")
-    var wrongCodes = 0
     var listener: NWListener?
 
     init(options: Options) {
@@ -124,7 +67,6 @@ final class Server {
             fail("\(options.root) is not a folder")
         }
         saver = SourceSaver(root: URL(fileURLWithPath: options.root, isDirectory: true))
-        code = pairingCode()
     }
 
     func start() {
@@ -145,12 +87,12 @@ final class Server {
             let host = Host.current().localizedName ?? "Mac"
             listener.service = NWListener.Service(name: "DialKit on \(host)", type: "_dialkit-save._tcp")
         }
-        listener.stateUpdateHandler = { [options, saver, code] state in
+        listener.stateUpdateHandler = { [options, saver] state in
             switch state {
             case .ready:
                 print("[dialkit] Save changes is on: writing to \(saver.root.path)")
                 if options.lan {
-                    print("[dialkit] Phone pairing code: \(code) (asked once per phone)")
+                    print("[dialkit] The Simulator and phones on this Wi-Fi can save. Run with --no-lan for the Simulator only.")
                 } else {
                     print("[dialkit] Simulator only (--no-lan)")
                 }
@@ -198,19 +140,6 @@ final class Server {
     }
 
     func answer(_ request: SaveRequest, from connection: NWConnection) -> SaveReply {
-        let address = remoteAddress(of: connection)
-        let isLocal = address.map { ownAddresses().contains($0) } ?? false
-        if !isLocal {
-            guard options.lan else { return SaveReply(error: "dialkit-save is running with --no-lan") }
-            if wrongCodes >= 10 { return SaveReply(error: "locked") }
-            guard request.code == code else {
-                if request.code != nil {
-                    wrongCodes += 1
-                    print("[dialkit] wrong pairing code from \(address ?? "unknown device")")
-                }
-                return SaveReply(error: "pair")
-            }
-        }
         switch request.op {
         case "hello":
             return SaveReply(ok: true)

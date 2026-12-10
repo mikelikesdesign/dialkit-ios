@@ -55,18 +55,16 @@ public struct SaveEdit: Codable, Equatable, Sendable {
 public struct SaveRequest: Codable, Sendable {
     public var v: Int?
     public var op: String
-    public var code: String?
     public var file: String?
     public var line: Int?
     public var type: String?
     public var panel: String?
     public var edits: [SaveEdit]?
 
-    public init(op: String, code: String? = nil, file: String? = nil, line: Int? = nil,
+    public init(op: String, file: String? = nil, line: Int? = nil,
                 type: String? = nil, panel: String? = nil, edits: [SaveEdit]? = nil) {
         self.v = 1
         self.op = op
-        self.code = code
         self.file = file
         self.line = line
         self.type = type

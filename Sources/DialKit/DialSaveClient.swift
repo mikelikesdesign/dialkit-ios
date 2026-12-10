@@ -4,16 +4,15 @@ import DialKitCore
 
 /// Finds the `dialkit-save` helper on your Mac and sends it values to write.
 ///
-/// The helper advertises itself on the local network as `_dialkit-save._tcp`.
-/// In the Simulator, DialKit also tries the helper's default port on this Mac
-/// directly, so Bonjour isn't required there.
+/// On a phone, DialKit finds the helper on the local network as `_dialkit-save._tcp`.
+/// The Simulator runs on the Mac itself, so it talks to the helper's port on this
+/// Mac directly and never uses Bonjour.
 @MainActor
 final class DialSaveClient: ObservableObject {
     static let shared = DialSaveClient()
 
     static let serviceType = "_dialkit-save._tcp"
     static let defaultPort: UInt16 = 47474
-    private static let codeKey = "DialKit.saveChanges.pairingCode"
 
     /// True while a helper is reachable. The panel shows Save changes only then.
     @Published private(set) var isAvailable = false
@@ -25,19 +24,15 @@ final class DialSaveClient: ObservableObject {
 
     private init() {}
 
-    var pairingCode: String? {
-        get { UserDefaults.standard.string(forKey: Self.codeKey) }
-        set { UserDefaults.standard.set(newValue, forKey: Self.codeKey) }
-    }
-
     /// Start looking for the helper. Safe to call repeatedly.
     func start() {
         #if DEBUG
-        if !started {
+        if localEndpoint != nil {
+            probeLocalHelper()
+        } else if !started {
             started = true
             startBrowsing()
         }
-        probeLocalHelper()
         #endif
     }
 
@@ -86,14 +81,14 @@ final class DialSaveClient: ObservableObject {
 
     /// Send a request to the helper, preferring this Mac's helper in the Simulator.
     func send(_ request: DialSourceRequest) async throws -> DialSourceReply {
-        var request = request
-        request.code = pairingCode
-        if localHelperFound, let localEndpoint {
-            if let reply = try? await Self.exchange(request, with: localEndpoint, timeout: 10) {
-                return reply
+        if let localEndpoint {
+            do {
+                return try await Self.exchange(request, with: localEndpoint, timeout: 10)
+            } catch {
+                localHelperFound = false
+                updateAvailability()
+                throw error
             }
-            localHelperFound = false
-            updateAvailability()
         }
         guard let serviceEndpoint else { throw DialSaveError.helperNotFound }
         return try await Self.exchange(request, with: serviceEndpoint, timeout: 10)

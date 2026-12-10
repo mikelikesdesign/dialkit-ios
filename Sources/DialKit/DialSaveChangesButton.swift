@@ -12,8 +12,6 @@ struct DialCopyAndSaveButtons: View {
 
     @State private var copied = false
     @State private var status: Status = .idle
-    @State private var showsPairing = false
-    @State private var pairingDraft = ""
     @State private var showsSkipped = false
 
     enum Status: Equatable {
@@ -37,19 +35,6 @@ struct DialCopyAndSaveButtons: View {
             #endif
         }
         .onAppear { client.start() }
-        .alert("Pair with dialkit-save", isPresented: $showsPairing) {
-            TextField("Code", text: $pairingDraft)
-                #if os(iOS)
-                .keyboardType(.numberPad)
-                #endif
-            Button("Pair") {
-                client.pairingCode = pairingDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                save()
-            }
-            Button("Cancel", role: .cancel) { status = .idle }
-        } message: {
-            Text("Enter the pairing code that dialkit-save printed in Terminal on your Mac. You only need to do this once.")
-        }
         .alert(skippedTitle, isPresented: $showsSkipped) {
             Button("Copy prompt") { dialCopyTextToPasteboard(panel.copyInstructionText) }
             Button("OK", role: .cancel) {}
@@ -167,22 +152,10 @@ struct DialCopyAndSaveButtons: View {
         Task { @MainActor in
             do {
                 let reply = try await client.send(request)
-                switch reply.error {
-                case "pair"?:
-                    pairingDraft = ""
-                    status = .idle
-                    showsPairing = true
-                    return
-                case "locked"?:
-                    status = .failed("dialkit-save stopped accepting pairing codes after too many wrong tries. Restart it on your Mac and try again.")
-                    showsSkipped = true
-                    return
-                case let message?:
+                if let message = reply.error {
                     status = .failed(message)
                     showsSkipped = true
                     return
-                case nil:
-                    break
                 }
                 let results = reply.results ?? []
                 let savedKeys = Set(edits.map(\.key)).filter { key in
