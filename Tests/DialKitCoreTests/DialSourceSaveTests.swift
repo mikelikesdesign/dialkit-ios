@@ -54,4 +54,13 @@ final class DialSourceSaveTests: XCTestCase {
         XCTAssertEqual(box?.sourceSite, state.sourceSite)
         XCTAssertEqual(box?.modelTypeName, "Model")
     }
+
+    func testCopyPromptCanBeLimitedToSkippedKeys() {
+        let state = DialPanelState(name: "Card", initial: Model(), controls: [])
+        state.values.radius = 12
+        let text = state.copyInstructionText(keys: ["radius"])
+        XCTAssertTrue(text.contains("\"radius\" : 12"), text)
+        XCTAssertFalse(text.contains("title"), text)
+        XCTAssertTrue(state.copyInstructionText().contains("title"))
+    }
 }

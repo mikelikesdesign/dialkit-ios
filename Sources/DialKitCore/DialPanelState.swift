@@ -266,10 +266,26 @@ public final class DialPanelState<Model: Codable & Equatable>: ObservableObject,
     }
 
     public func copyInstructionText() -> String {
+        copyInstructionText(keys: nil)
+    }
+
+    /// The Copy prompt, limited to the given top-level keys when `keys` is set,
+    /// such as the values Save changes couldn't write.
+    package func copyInstructionText(keys: Set<String>?) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
 
-        guard let data = try? encoder.encode(values),
+        var payload: DialJSON?
+        if let keys, case let .object(fields)? = DialJSON(encoding: values) {
+            payload = .object(fields.filter { keys.contains($0.key) })
+        }
+        let encoded: Data?
+        if let payload {
+            encoded = try? encoder.encode(payload)
+        } else {
+            encoded = try? encoder.encode(values)
+        }
+        guard let data = encoded,
               let json = String(data: data, encoding: .utf8) else {
             return ""
         }

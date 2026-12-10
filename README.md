@@ -634,9 +634,9 @@ Drawer mode uses one shared drawer. If multiple panels are active, DialKit shows
 
 Tap **New version** (the plus icon) to fork the current values and start editing the new version. As soon as the drawer has two versions, a horizontal row of thumbnails appears beneath the toolbar. Tap a thumbnail to switch and keep tuning. Swipe sideways to reach more versions.
 
-With only the base version, the toolbar shows **New version** and **Copy**. Once there are two or more versions, a separate grid button appears in both drawer and inline mode. Tap it to open the full gallery. The iPhone sheet opens partway so you can still see the running app. Drag up for more room, or tap a thumbnail to load it and return to the editor. Closing or swiping down leaves the selection alone.
+The panel toolbar holds **Copy prompt** (and **Save changes** while the [helper](#save-changes-optional) runs). Below it, the versions row shows **New version**, and once there are two or more versions, a grid button beside it in both drawer and inline mode. Tap it to open the full gallery. The iPhone sheet opens partway so you can still see the running app. Drag up for more room, or tap a thumbnail to load it and return to the editor. Closing or swiping down leaves the selection alone.
 
-**V1** is the editable base. New saves default to **V2**, **V3**, and so on. Older saved names like **Version 3** count toward the next number. Changes belong to the selected version. Use a card’s **…** menu or long-press to rename it or delete a saved version. The base can be renamed but cannot be deleted; deleting the selected version restores the base. **Copy** still copies the active values and the instruction to apply them as defaults.
+**V1** is the editable base. New saves default to **V2**, **V3**, and so on. Older saved names like **Version 3** count toward the next number. Changes belong to the selected version. Use a card’s **…** menu or long-press to rename it or delete a saved version. The base can be renamed but cannot be deleted; deleting the selected version restores the base. **Copy prompt** still copies the active values and the instruction to apply them as defaults.
 
 On iOS, DialKit captures the exposed area of the app above or below the editor when you save, switch from the strip, or open Versions. The strip also refreshes the active thumbnail after edits settle. Previews come from the editor’s own window. If no preview is available, the version still works. To focus every thumbnail on a particular design, supply a sized SwiftUI view on `DialRoot`:
 
@@ -663,7 +663,7 @@ let dial = DialPanelState(
 
 **Save changes** writes the values you tuned straight into your Swift code, so you don't need to copy a prompt into an AI agent. Your next build starts with the new values.
 
-An app can't edit files on your Mac by itself, so saving uses a small helper, `dialkit-save`, that runs on your Mac while you work. Without it, the panel shows **Copy** as before. Save changes exists only in Debug builds.
+An app can't edit files on your Mac by itself, so saving uses a small helper, `dialkit-save`, that runs on your Mac while you work. Without it, the toolbar shows **Copy prompt** on its own. Save changes exists only in Debug builds.
 
 ### Start the helper
 
@@ -687,7 +687,7 @@ Then run `dialkit-save` from your project folder (or pass `--root <folder>`). It
 [dialkit] Save changes is on: writing to /Users/you/MyApp
 ```
 
-While it runs, the panel toolbar shows **Save** next to an icon-only **Copy** button. Press Save and the helper prints a line such as `[dialkit] saved 2 values from "Card" to Sources/CardModel.swift`. Stop it with Control-C.
+While it runs, the panel toolbar shows a wide **Save changes** button next to an icon-only **Copy prompt** button, the same layout as DialKit web. Save changes is dimmed when every value already matches your code. Press it and it reads **Saving…**, then **Saved**, and the helper prints a line such as `[dialkit] saved 2 values from "Card" to Sources/CardModel.swift`. Stop it with Control-C.
 
 ### Saving from a phone
 
@@ -711,7 +711,7 @@ DialKit remembers the file and line where each `DialPanelState` is created. For 
 1. a labeled argument in the panel's `initial:` value, such as `initial: CardModel(cornerRadius: 12)`;
 2. otherwise the property's default in the model, such as `var cornerRadius = 24.0`.
 
-It replaces number, Bool and string literals, and `DialSpring` and `DialTransition` values, and leaves the rest of the file untouched. Nested model structs work the same way. Anything else, such as a value computed in code or a property without a default, is skipped: the button reads **Saved 3 of 4** and lists what it skipped, and **Copy** still has every value.
+It replaces number, Bool and string literals, and `DialSpring` and `DialTransition` values, and leaves the rest of the file untouched. Nested model structs work the same way. Anything else, such as a value computed in code or a property without a default, is skipped: the button reads **Saved 3 of 4** (or **Couldn't save**), and for the next 10 seconds the filled Copy prompt button copies just the values that weren't written. The helper's Terminal lists what it skipped and why.
 
 ## Actions
 

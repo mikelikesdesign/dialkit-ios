@@ -214,6 +214,10 @@ package func dialResolvedPanelSelection(current: UUID?, available: [UUID]) -> UU
 package let dialDrawerContentInset: CGFloat = 12
 package let dialDrawerHorizontalInset: CGFloat = 8
 package let dialDrawerToolbarBottomPadding: CGFloat = 6
+/// New version and the grid button sit in their own row under the toolbar, like web's gallery row.
+package let dialVersionsRowHeight: CGFloat = 44
+package let dialVersionsRowBottomPadding: CGFloat = 6
+package let dialVersionsRowSectionHeight: CGFloat = dialVersionsRowHeight + dialVersionsRowBottomPadding
 
 package struct DialSectionDividerVisibility: Equatable {
     package let showsTopDivider: Bool
@@ -1118,8 +1122,8 @@ private struct DialDrawerPanel: View {
         )
         let stripHeight = panel.presets.isEmpty ? 0 : preferredStripHeight
         // When space is tight, scroll the strip with the controls so both stay reachable.
-        let pinsStrip = stripHeight > 0 && controlsHeightCap >= stripHeight + 44
-        let pinnedHeight = pinsStrip ? stripHeight : 0
+        let pinsStrip = stripHeight > 0 && controlsHeightCap >= stripHeight + dialVersionsRowSectionHeight + 44
+        let pinnedHeight = pinsStrip ? stripHeight + dialVersionsRowSectionHeight : 0
         let intrinsicHeight = dialDrawerChromeHeight(panelCount: panels.count) + pinnedHeight + measuredControlsContentHeight
         let resolvedHeight = dialResolvedDrawerHeight(
             presentation: effectivePresentation,
@@ -1309,6 +1313,9 @@ private struct DialPanelControlsView: View {
                     .padding(.bottom, toolbarBottomPadding)
 
                 if pinsVersionStrip {
+                    versionsRow
+                        .padding(.horizontal, dialDrawerContentInset)
+                        .padding(.bottom, dialVersionsRowBottomPadding)
                     versionStrip
                         .padding(.horizontal, dialDrawerContentInset)
                 }
@@ -1374,6 +1381,13 @@ private struct DialPanelControlsView: View {
 
     private func controlsContent(bottomInset: CGFloat, measurement: Bool) -> some View {
         VStack(spacing: 6) {
+            if !pinsVersionStrip {
+                if measurement {
+                    Color.clear.frame(height: dialVersionsRowHeight)
+                } else {
+                    versionsRow
+                }
+            }
             if versionStripHeight > 0 && !pinsVersionStrip {
                 if measurement {
                     Color.clear.frame(height: versionStripHeight)
@@ -1407,7 +1421,19 @@ private struct DialPanelControlsView: View {
             .id(panel.id)
     }
 
+    /// Save changes and Copy prompt, like web's panel toolbar.
     private var toolbar: some View {
+        DialCopyAndSaveButtons(panel: panel, client: DialSaveClient.shared)
+            .alert("Couldn't Save Version", isPresented: $showsVersionSaveError) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(panel.versionSaveError?.localizedDescription ?? "The model could not be copied.")
+            }
+            .sheet(isPresented: $showsHistory) { DialVersionHistory(panel: panel) }
+    }
+
+    /// New version and the grid button, at the top of the versions area like web's gallery row.
+    private var versionsRow: some View {
         HStack(spacing: 6) {
             Button {
                 captureCurrentVersion()
@@ -1434,12 +1460,8 @@ private struct DialPanelControlsView: View {
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Save \(panel.nextPresetName)")
-            .alert("Couldn't Save Version", isPresented: $showsVersionSaveError) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(panel.versionSaveError?.localizedDescription ?? "The model could not be copied.")
-            }
+            .accessibilityLabel("New version")
+            .accessibilityValue(panel.nextPresetName)
 
             if !panel.presets.isEmpty {
                 Button {
@@ -1459,9 +1481,7 @@ private struct DialPanelControlsView: View {
                 .help("All versions (\(panel.versionItems.count))")
             }
 
-            DialCopyAndSaveButtons(panel: panel, client: DialSaveClient.shared)
         }
-        .sheet(isPresented: $showsHistory) { DialVersionHistory(panel: panel) }
     }
 
     private func controlList(_ controls: [DialResolvedControl], measurement: Bool) -> some View {
