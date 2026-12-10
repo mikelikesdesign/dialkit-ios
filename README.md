@@ -702,7 +702,28 @@ The Simulator works with no setup. To save from an iPhone on the same Wi-Fi as y
 <string>DialKit finds dialkit-save on your Mac to save tuned values into your code.</string>
 ```
 
-If you use a separate Info.plist for Debug, add the keys there only, since Release builds don't need them. The first time you press Save, iOS asks once to allow local network access. While the helper runs, any device on the same network can save values into your project, so run it on networks you trust, or run `dialkit-save --no-lan` to accept the Simulator only. It refuses connections that don't come from this Mac or a private local network address. The helper only replaces literal values in `.swift` files under its folder, and prints every save.
+If you use a separate Info.plist for Debug, add the keys there only, since Release builds don't need them. The first time you press Save, iOS asks once to allow local network access.
+
+Only apps you built can save. The first time it runs, the helper creates a random key in `.dialkit/save-key` in its folder, readable only by you, and a phone must send that key. To bundle it into your Debug builds:
+
+1. Run `dialkit-save` once from the folder that holds your `.xcodeproj`, so the key exists.
+2. In Xcode, select your app target, open **Build Phases**, choose **+ > New Run Script Phase**, and name it `Bundle DialKit save key`. Paste this script:
+
+   ```sh
+   # Debug builds only: copy dialkit-save's key so this app can save from a phone.
+   if [ "$CONFIGURATION" = "Debug" ] && [ -f "$SCRIPT_INPUT_FILE_0" ]; then
+     cp "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
+     chmod 644 "$SCRIPT_OUTPUT_FILE_0"
+   else
+     rm -f "$SCRIPT_OUTPUT_FILE_0"
+   fi
+   ```
+
+3. Under **Input Files** add `$(SRCROOT)/.dialkit/save-key`, and under **Output Files** add `$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/DialKitSaveKey`. Then build and run on your phone.
+
+The key never goes into git: the helper adds `.dialkit/` to your `.gitignore`, or puts a `.gitignore` inside `.dialkit/` if you have none. Release builds never contain it. If you run the helper from another folder, point the input file at that folder's `.dialkit/save-key`. You can also set the key as a `DialKitSaveKey` string in a Debug-only Info.plist instead.
+
+A phone whose build has no key, or a different one, sees only **Copy prompt**, and the Xcode console says how to fix it. The Simulator and Mac apps connect over this Mac's own loopback and need no key. The helper also refuses connections that don't come from this Mac or a private local network address, `dialkit-save --no-lan` accepts the Simulator only, and the helper only replaces literal values in `.swift` files under its folder, printing every save.
 
 ### What gets written
 

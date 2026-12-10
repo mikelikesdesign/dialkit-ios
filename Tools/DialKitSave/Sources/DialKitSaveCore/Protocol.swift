@@ -60,9 +60,11 @@ public struct SaveRequest: Codable, Sendable {
     public var type: String?
     public var panel: String?
     public var edits: [SaveEdit]?
+    /// The save key the app was built with. Required from phones, not from loopback.
+    public var key: String?
 
     public init(op: String, file: String? = nil, line: Int? = nil,
-                type: String? = nil, panel: String? = nil, edits: [SaveEdit]? = nil) {
+                type: String? = nil, panel: String? = nil, edits: [SaveEdit]? = nil, key: String? = nil) {
         self.v = 1
         self.op = op
         self.file = file
@@ -70,6 +72,7 @@ public struct SaveRequest: Codable, Sendable {
         self.type = type
         self.panel = panel
         self.edits = edits
+        self.key = key
     }
 }
 
@@ -88,6 +91,11 @@ public struct SaveResult: Codable, Equatable, Sendable {
 }
 
 public struct SaveReply: Codable, Sendable {
+    /// The error sent when the panel's file isn't in this helper's project.
+    public static let outsideProject = "outside"
+    /// The error sent when a request from the network has a missing or wrong save key.
+    public static let wrongKey = "key"
+
     public var ok: Bool?
     public var error: String?
     public var results: [SaveResult]?

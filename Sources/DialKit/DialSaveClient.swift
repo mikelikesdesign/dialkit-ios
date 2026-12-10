@@ -16,6 +16,15 @@ final class DialSaveClient: ObservableObject {
     /// A large project can take a while to search; don't report a failure for a save that's still working.
     static let saveTimeout: TimeInterval = 30
 
+    /// The key that proves to `dialkit-save` that you built this app. A Debug-only build
+    /// phase copies it from your project's `.dialkit/save-key` into the app as `DialKitSaveKey`.
+    nonisolated static let saveKey: String? = {
+        let file = Bundle.main.url(forResource: "DialKitSaveKey", withExtension: nil)
+            .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        let info = Bundle.main.object(forInfoDictionaryKey: "DialKitSaveKey") as? String
+        return dialSaveKey(bundledFile: file, infoValue: info)
+    }()
+
     /// True while a helper is reachable. The panel shows Save changes only then.
     @Published private(set) var isAvailable = false
 
@@ -24,6 +33,10 @@ final class DialSaveClient: ObservableObject {
     /// Every helper Bonjour sees. With two Macs on one network, the one that owns the
     /// panel's file is the one to use.
     private var serviceEndpoints: [NWEndpoint] = []
+    /// Helpers that refused this build's save key. They stay hidden until the app is rebuilt.
+    private var refusedEndpoints: Set<NWEndpoint> = []
+    private var checkingEndpoint: NWEndpoint?
+    private var loggedKeyProblem = false
     private var localHelperFound = false
     private var started = false
 
@@ -64,11 +77,15 @@ final class DialSaveClient: ObservableObject {
     /// Bonjour can drop a service for a moment, for example while the phone's Wi-Fi
     /// saves power right after a save. Keep Save showing while the helper still answers.
     private func browseResultsChanged(_ endpoint: NWEndpoint?) {
-        if let endpoint {
+        if endpoint != nil {
             // Keep a helper that already worked if it's still listed.
             if let current = serviceEndpoint, serviceEndpoints.contains(current) { return }
-            serviceEndpoint = endpoint
-            updateAvailability()
+            if let candidate = serviceEndpoints.first(where: { !refusedEndpoints.contains($0) }) {
+                checkKey(with: candidate)
+            } else if serviceEndpoint != nil {
+                serviceEndpoint = nil
+                updateAvailability()
+            }
             return
         }
         guard let last = serviceEndpoint else { return }
@@ -78,6 +95,45 @@ final class DialSaveClient: ObservableObject {
                 serviceEndpoint = nil
                 updateAvailability()
             }
+        }
+    }
+
+    /// Show Save only for a helper that accepts this build's key. Any other answer, even
+    /// none, keeps the old behavior of showing it, since Wi-Fi can be slow to answer.
+    private func checkKey(with endpoint: NWEndpoint) {
+        guard checkingEndpoint != endpoint else { return }
+        checkingEndpoint = endpoint
+        Task {
+            let reply = try? await Self.exchange(DialSourceRequest(op: "hello"), with: endpoint, timeout: 3)
+            checkingEndpoint = nil
+            if reply?.error == DialSourceReply.wrongKey {
+                refuse(endpoint)
+            } else if serviceEndpoint == nil || !serviceEndpoints.contains(serviceEndpoint!) {
+                serviceEndpoint = endpoint
+                updateAvailability()
+            }
+        }
+    }
+
+    private func refuse(_ endpoint: NWEndpoint) {
+        refusedEndpoints.insert(endpoint)
+        if serviceEndpoint == endpoint {
+            serviceEndpoint = nil
+            updateAvailability()
+        }
+        #if DEBUG
+        if !loggedKeyProblem {
+            loggedKeyProblem = true
+            print("""
+            [DialKit] dialkit-save on your Mac refused this build: it has \(Self.saveKey == nil ? "no" : "a different") save key. \
+            Add the "Bundle DialKit save key" build phase (see DialKit's README), then rebuild in Debug \
+            while dialkit-save runs. Copy still works.
+            """)
+        }
+        #endif
+        // Another helper on the network may still accept this build.
+        if let next = serviceEndpoints.first(where: { !refusedEndpoints.contains($0) }) {
+            checkKey(with: next)
         }
     }
 
@@ -127,13 +183,18 @@ final class DialSaveClient: ObservableObject {
         guard let first = serviceEndpoint else { throw DialSaveError.helperNotFound }
         // Try the helper that last worked, then any other one on the network. A helper
         // answers "outside" when the panel's file isn't in its project.
-        var candidates = [first] + serviceEndpoints.filter { $0 != first }
+        var candidates = [first] + serviceEndpoints.filter { $0 != first && !refusedEndpoints.contains($0) }
         var lastReply: DialSourceReply?
         while !candidates.isEmpty {
             let endpoint = candidates.removeFirst()
             let reply = try await Self.exchange(request, with: endpoint, timeout: Self.saveTimeout)
             if reply.error == DialSourceReply.outsideProject {
                 lastReply = reply
+                continue
+            }
+            if reply.error == DialSourceReply.wrongKey {
+                refuse(endpoint)
+                lastReply = DialSourceReply(error: "dialkit-save refused this build's save key. Rebuild the app in Debug, then save again.")
                 continue
             }
             serviceEndpoint = endpoint
@@ -145,6 +206,8 @@ final class DialSaveClient: ObservableObject {
     /// One JSON line out, one JSON line back.
     private nonisolated static func exchange(_ request: DialSourceRequest, with endpoint: NWEndpoint,
                                              timeout: TimeInterval) async throws -> DialSourceReply {
+        var request = request
+        request.key = saveKey
         let payload = try JSONEncoder().encode(request) + Data([0x0A])
         let connection = NWConnection(to: endpoint, using: .tcp)
         let queue = DispatchQueue(label: "DialKit.saveChanges")

@@ -7,8 +7,9 @@ import Network
 //   dialkit-save [--root <folder>] [--port <port>] [--no-lan]
 //
 // Run it from your app's project folder while you work. The Simulator connects over
-// this Mac's loopback; a phone on the same Wi-Fi finds it with Bonjour. It only ever
-// replaces literal values in .swift files under --root, and prints every save.
+// this Mac's loopback; a phone on the same Wi-Fi finds it with Bonjour and must send the
+// save key from <root>/.dialkit/save-key, which a Debug build phase bundles into your app.
+// It only ever replaces literal values in .swift files under --root, and prints every save.
 
 setvbuf(stdout, nil, _IOLBF, 0)
 
@@ -74,6 +75,20 @@ func isLocalNetwork(_ endpoint: NWEndpoint) -> Bool {
     }
 }
 
+func isLoopback(_ endpoint: NWEndpoint) -> Bool {
+    guard case let .hostPort(host, _) = endpoint else { return false }
+    switch host {
+    case let .ipv4(address):
+        return address.isLoopback
+    case let .ipv6(address):
+        if address.isLoopback { return true }
+        if let mapped = address.asIPv4 { return mapped.isLoopback }
+        return false
+    default:
+        return false
+    }
+}
+
 /// Request text shown in the log: no control or invisible characters, and kept short,
 /// so a request can't rewrite or hide lines in this terminal.
 func printable(_ text: String) -> String {
@@ -91,6 +106,7 @@ func printable(_ text: String) -> String {
 final class Server {
     let options: Options
     let saver: SourceSaver
+    let key: String
     let queue = DispatchQueue(label: "dialkit-save")
     var listener: NWListener?
 
@@ -100,7 +116,13 @@ final class Server {
         guard FileManager.default.fileExists(atPath: options.root, isDirectory: &isDirectory), isDirectory.boolValue else {
             fail("\(options.root) is not a folder")
         }
-        saver = SourceSaver(root: URL(fileURLWithPath: options.root, isDirectory: true))
+        let root = URL(fileURLWithPath: options.root, isDirectory: true)
+        saver = SourceSaver(root: root)
+        do {
+            key = try SaveKey.loadOrCreate(root: root)
+        } catch {
+            fail("could not read or create \(SaveKey.url(root: root).path): \(error.localizedDescription)")
+        }
     }
 
     func start() {
@@ -127,6 +149,7 @@ final class Server {
                 print("[dialkit] Save changes is on: writing to \(saver.root.path)")
                 if options.lan {
                     print("[dialkit] The Simulator and phones on this Wi-Fi can save. Run with --no-lan for the Simulator only.")
+                    print("[dialkit] Phones need the save key in \(SaveKey.url(root: saver.root).path), bundled into Debug builds.")
                 } else {
                     print("[dialkit] Simulator only (--no-lan)")
                 }
@@ -177,14 +200,23 @@ final class Server {
         connection.send(content: payload, completion: .contentProcessed { _ in connection.cancel() })
     }
 
+    var warnedAboutKey = false
+
     func answer(_ request: SaveRequest, from connection: NWConnection) -> SaveReply {
+        guard SaveKey.allows(request.key, expected: key, fromLoopback: isLoopback(connection.endpoint)) else {
+            if !warnedAboutKey {
+                warnedAboutKey = true
+                print("[dialkit] refused a device without the right save key. Rebuild the app so it bundles \(SaveKey.url(root: saver.root).path).")
+            }
+            return SaveReply(error: SaveReply.wrongKey)
+        }
         switch request.op {
         case "hello":
             return SaveReply(ok: true)
         case "apply":
             let outcome = saver.apply(request)
             // Another helper on the network may own this panel's project; the app tries it next.
-            if outcome.outsideProject { return SaveReply(error: "outside") }
+            if outcome.outsideProject { return SaveReply(error: SaveReply.outsideProject) }
             log(outcome, panel: request.panel)
             return SaveReply(ok: true, results: outcome.results, files: outcome.files)
         default:

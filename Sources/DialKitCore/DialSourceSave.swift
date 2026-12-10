@@ -84,16 +84,31 @@ package struct DialSourceRequest: Codable, Sendable {
     package var type: String?
     package var panel: String?
     package var edits: [DialSourceEdit]?
+    /// The save key bundled into Debug builds. Phones must send it; the Simulator needn't.
+    package var key: String?
 
     package init(op: String, file: String? = nil, line: Int? = nil,
-                 type: String? = nil, panel: String? = nil, edits: [DialSourceEdit]? = nil) {
+                 type: String? = nil, panel: String? = nil, edits: [DialSourceEdit]? = nil,
+                 key: String? = nil) {
         self.op = op
         self.file = file
         self.line = line
         self.type = type
         self.panel = panel
         self.edits = edits
+        self.key = key
     }
+}
+
+/// The save key from the app's bundled `DialKitSaveKey` file, or else its Info.plist
+/// `DialKitSaveKey` value. Nil when neither has one.
+package func dialSaveKey(bundledFile: String?, infoValue: String?) -> String? {
+    for candidate in [bundledFile, infoValue] {
+        if let key = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
+            return key
+        }
+    }
+    return nil
 }
 
 /// The helper's answer.
@@ -116,6 +131,8 @@ package struct DialSourceReply: Codable, Sendable {
 
     /// The error a helper sends when the panel's file isn't in the project it watches.
     package static let outsideProject = "outside"
+    /// The error a helper sends a phone whose build has no save key, or the wrong one.
+    package static let wrongKey = "key"
 
     package var ok: Bool?
     /// A message to show when the helper couldn't handle the request.
