@@ -79,14 +79,27 @@ struct DialCopyAndSaveButtons: View {
         Button {
             performSave()
         } label: {
-            HStack(spacing: 8) {
-                saveIcon
-                    .frame(width: 16, height: 16)
-                Text(saveLabel)
-                    .font(.system(size: 13, weight: .medium))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .contentTransition(.interpolate)
+            Group {
+                if case .failed = save {
+                    // Like web, a failure swaps the whole face (icon and label) instead of morphing.
+                    HStack(spacing: 8) {
+                        Image(systemName: "xmark").font(.system(size: 13, weight: .bold))
+                            .frame(width: 16, height: 16)
+                        Text(saveLabel)
+                            .font(.system(size: 13, weight: .medium))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+                    .transition(.opacity)
+                } else {
+                    // The live face: the icon moves idle → saving → saved and the label morphs.
+                    HStack(spacing: 8) {
+                        DialAnimatedSaveIcon(state: saveIconState)
+                            .frame(width: 16, height: 16)
+                        DialMorphLabel(text: saveLabel)
+                    }
+                    .transition(.opacity)
+                }
             }
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity)
@@ -97,7 +110,7 @@ struct DialCopyAndSaveButtons: View {
                     .fill(DialTheme.textRoot)
             )
             .opacity(saveDisabled ? 0.35 : 1)
-            .animation(.easeOut(duration: 0.18), value: save)
+            .animation(.easeOut(duration: 0.18), value: saveFailed)
         }
         .buttonStyle(DialActionPressStyle(scale: 0.98))
         .accessibilityLabel("Save changes")
@@ -116,16 +129,18 @@ struct DialCopyAndSaveButtons: View {
         }
     }
 
-    @ViewBuilder
-    private var saveIcon: some View {
+    /// web's saveIconState: a check face shows "saved", a save under way "saving".
+    private var saveIconState: DialSaveIconState {
         switch save {
-        case .idle, .saving:
-            DialSaveIcon()
-        case .saved, .partial:
-            Image(systemName: "checkmark").font(.system(size: 13, weight: .bold))
-        case .failed:
-            Image(systemName: "xmark").font(.system(size: 13, weight: .bold))
+        case .saving: return .saving
+        case .saved, .partial: return .saved
+        case .idle, .failed: return .idle
         }
+    }
+
+    private var saveFailed: Bool {
+        if case .failed = save { return true }
+        return false
     }
 
     private var saveLabel: String {
@@ -342,57 +357,5 @@ private struct DialActionPressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? scale : 1)
             .animation(.spring(response: 0.15, dampingFraction: 0.6), value: configuration.isPressed)
-    }
-}
-
-/// Web's Save changes icon: a page with a folded corner and a down arrow
-/// (icons.ts ICON_APPLY_SOURCE), on the library's 24-point grid. It stays still
-/// while saving; the label says "Saving…".
-private struct DialSaveIcon: View {
-    var body: some View {
-        ZStack {
-            DialSavePage()
-                .stroke(style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-            DialSaveArrow()
-                .stroke(style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-        }
-    }
-}
-
-private struct DialSavePage: Shape {
-    func path(in rect: CGRect) -> Path {
-        let s = rect.width / 24
-        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * s, y: rect.minY + y * s) }
-        var path = Path()
-        // Page: M19 9 V18 a3 3 0 0 1 -3 3 H8 a3 3 0 0 1 -3 -3 V6 a3 3 0 0 1 3 -3 H13 L19 9 Z
-        path.move(to: p(19, 9))
-        path.addLine(to: p(19, 18))
-        path.addArc(tangent1End: p(19, 21), tangent2End: p(16, 21), radius: 3 * s)
-        path.addLine(to: p(8, 21))
-        path.addArc(tangent1End: p(5, 21), tangent2End: p(5, 18), radius: 3 * s)
-        path.addLine(to: p(5, 6))
-        path.addArc(tangent1End: p(5, 3), tangent2End: p(8, 3), radius: 3 * s)
-        path.addLine(to: p(13, 3))
-        path.closeSubpath()
-        // Fold: M13 3 V7 a2 2 0 0 0 2 2 H19
-        path.move(to: p(13, 3))
-        path.addLine(to: p(13, 7))
-        path.addArc(tangent1End: p(13, 9), tangent2End: p(15, 9), radius: 2 * s)
-        path.addLine(to: p(19, 9))
-        return path
-    }
-}
-
-private struct DialSaveArrow: Shape {
-    func path(in rect: CGRect) -> Path {
-        let s = rect.width / 24
-        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * s, y: rect.minY + y * s) }
-        var path = Path()
-        path.move(to: p(12, 11.5))
-        path.addLine(to: p(12, 17))
-        path.move(to: p(9.5, 14.5))
-        path.addLine(to: p(12, 17))
-        path.addLine(to: p(14.5, 14.5))
-        return path
     }
 }
