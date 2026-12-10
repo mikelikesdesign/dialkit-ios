@@ -2543,10 +2543,10 @@ private final class DialHorizontalIntentPanGestureRecognizer: UIGestureRecognize
                 onTouchEnded?()
                 state = .failed
             }
-        case .began:
+        case .began, .changed:
+            // A custom recognizer only sends its action when its state is set, so set
+            // .changed on every move. Otherwise the slider would only update on release.
             state = .changed
-        case .changed:
-            break
         default:
             break
         }
