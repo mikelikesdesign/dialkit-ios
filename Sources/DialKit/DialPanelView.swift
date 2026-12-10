@@ -1176,15 +1176,15 @@ private struct DialDrawerPanel: View {
         .frame(width: width)
         .frame(height: measuredControlsContentHeight > 0 ? resolvedHeight : nil, alignment: .top)
         .background {
-            DialPanelBackground(cornerRadius: 24)
+            DialPanelBackground(shape: dialDrawerShape)
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            dialDrawerShape
                 .stroke(DialTheme.border, lineWidth: 1)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .clipShape(dialDrawerShape)
         .shadow(color: DialTheme.shadow, radius: 32, y: 8)
-        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .contentShape(dialDrawerShape)
         .dialVersionCaptureBoundary()
         .offset(y: -dialResolvedKeyboardAvoidanceInset(keyboardOverlap: keyboardOverlap))
         .gesture(
@@ -1746,16 +1746,31 @@ private struct DialMeasuredHeightKey: PreferenceKey {
     }
 }
 
-private struct DialPanelBackground: View {
-    var cornerRadius: CGFloat
+/// The drawer is attached to the bottom of the screen, so only its top corners are rounded.
+private let dialDrawerShape = UnevenRoundedRectangle(
+    topLeadingRadius: 24,
+    bottomLeadingRadius: 0,
+    bottomTrailingRadius: 0,
+    topTrailingRadius: 24,
+    style: .continuous
+)
+
+private struct DialPanelBackground<S: Shape>: View {
+    var shape: S
 
     var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        shape
             .fill(DialTheme.panelBackground.opacity(0.94))
             .background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                shape
                     .fill(.ultraThinMaterial.opacity(0.45))
             )
+    }
+}
+
+private extension DialPanelBackground where S == RoundedRectangle {
+    init(cornerRadius: CGFloat) {
+        self.init(shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 }
 
@@ -1864,7 +1879,8 @@ private struct DraggableFABOverlay: UIViewRepresentable {
 
     final class Coordinator: NSObject {
         private let diameter: CGFloat = 56
-        private let horizontalMargin: CGFloat = 8
+        // Keep the button clear of the screen's rounded corners and edge.
+        private let horizontalMargin: CGFloat = 20
         private let topMargin: CGFloat = 8
         private let bottomMargin: CGFloat = 2
         private let position: Binding<CGPoint?>
