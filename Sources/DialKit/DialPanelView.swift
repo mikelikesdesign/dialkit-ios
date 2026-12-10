@@ -974,8 +974,10 @@ struct DialDrawerHost: View {
         }
     }
 
+    /// Critically damped, so the drawer slides into place without overshooting
+    /// and never lifts off the bottom edge to show the app behind it.
     private var drawerAnimation: Animation {
-        .spring(response: 0.32, dampingFraction: 0.86)
+        .spring(response: 0.32, dampingFraction: 1)
     }
 
     private var fabAppearanceAnimation: Animation {
