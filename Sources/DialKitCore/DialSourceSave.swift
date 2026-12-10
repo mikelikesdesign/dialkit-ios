@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Where a panel was declared in your code. DialKit records it automatically
@@ -84,19 +85,18 @@ package struct DialSourceRequest: Codable, Sendable {
     package var type: String?
     package var panel: String?
     package var edits: [DialSourceEdit]?
-    /// The save key bundled into Debug builds. Phones must send it; the Simulator needn't.
-    package var key: String?
+    /// When the request was signed, and a random one-time value. See `DialSaveAuth`.
+    package var ts: Double?
+    package var nonce: String?
 
     package init(op: String, file: String? = nil, line: Int? = nil,
-                 type: String? = nil, panel: String? = nil, edits: [DialSourceEdit]? = nil,
-                 key: String? = nil) {
+                 type: String? = nil, panel: String? = nil, edits: [DialSourceEdit]? = nil) {
         self.op = op
         self.file = file
         self.line = line
         self.type = type
         self.panel = panel
         self.edits = edits
-        self.key = key
     }
 }
 
@@ -109,6 +109,77 @@ package func dialSaveKey(bundledFile: String?, infoValue: String?) -> String? {
         }
     }
     return nil
+}
+
+/// Signs requests to `dialkit-save` with the save key and checks its signed replies.
+///
+/// The key never goes over the network. Each request carries the time and a random nonce, and
+/// is sent as `{"body": "<request JSON>", "mac": "<HMAC-SHA256 of body>"}`. A helper on the
+/// network signs its reply the same way, with the request's nonce inside, so a device that
+/// only pretends to be the helper can't make Save appear or claim that values were saved.
+package enum DialSaveAuth {
+    package struct Signed: Codable, Equatable {
+        package var body: String
+        package var mac: String
+    }
+
+    package enum ReplyError: Error, Equatable {
+        /// The reply wasn't signed with this build's key, or answers another request.
+        case unverified
+    }
+
+    static func key(_ key: String) -> SymmetricKey { SymmetricKey(data: Data(key.utf8)) }
+
+    package static func mac(_ body: String, key: String) -> String {
+        HMAC<SHA256>.authenticationCode(for: Data(body.utf8), using: Self.key(key))
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
+    package static func isValid(mac: String, body: String, key: String) -> Bool {
+        guard mac.utf8.count == SHA256.byteCount * 2 else { return false }
+        var bytes: [UInt8] = []
+        var index = mac.startIndex
+        while index < mac.endIndex {
+            let next = mac.index(index, offsetBy: 2)
+            guard let byte = UInt8(mac[index..<next], radix: 16) else { return false }
+            bytes.append(byte)
+            index = next
+        }
+        return HMAC<SHA256>.isValidAuthenticationCode(bytes, authenticating: Data(body.utf8), using: Self.key(key))
+    }
+
+    package static func newNonce() -> String {
+        (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+    }
+
+    /// The line to send: signed when there's a key, plain otherwise (the Simulator needs none).
+    package static func encode(_ request: DialSourceRequest, key: String?,
+                               now: Date = Date(), nonce: String = newNonce()) throws -> (line: Data, nonce: String?) {
+        guard let key else { return (try JSONEncoder().encode(request), nil) }
+        var request = request
+        request.ts = now.timeIntervalSince1970
+        request.nonce = nonce
+        let body = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
+        return (try JSONEncoder().encode(Signed(body: body, mac: mac(body, key: key))), nonce)
+    }
+
+    /// Reads a reply. A reply from the network (`requireSigned`) must be signed with the key
+    /// and carry the request's nonce. The one unsigned reply accepted is the `key` refusal,
+    /// which only hides Save.
+    package static func decodeReply(_ line: Data, key: String?, nonce: String?,
+                                    requireSigned: Bool) throws -> DialSourceReply {
+        if let signed = try? JSONDecoder().decode(Signed.self, from: line) {
+            guard let key, let nonce, isValid(mac: signed.mac, body: signed.body, key: key) else {
+                throw ReplyError.unverified
+            }
+            let reply = try JSONDecoder().decode(DialSourceReply.self, from: Data(signed.body.utf8))
+            guard reply.nonce == nonce else { throw ReplyError.unverified }
+            return reply
+        }
+        let reply = try JSONDecoder().decode(DialSourceReply.self, from: line)
+        if requireSigned, reply.error != DialSourceReply.wrongKey { throw ReplyError.unverified }
+        return reply
+    }
 }
 
 /// The helper's answer.
@@ -139,6 +210,8 @@ package struct DialSourceReply: Codable, Sendable {
     package var error: String?
     package var results: [Result]?
     package var files: [String]?
+    /// The nonce of the signed request this answers.
+    package var nonce: String?
 
     package init(ok: Bool? = nil, error: String? = nil, results: [Result]? = nil, files: [String]? = nil) {
         self.ok = ok

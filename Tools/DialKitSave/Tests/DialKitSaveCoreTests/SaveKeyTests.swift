@@ -37,29 +37,9 @@ final class SaveKeyTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: ignore, encoding: .utf8), "build/\n.dialkit/\n")
     }
 
-    func testMatchingKeyIsAllowedFromTheNetwork() {
-        XCTAssertTrue(SaveKey.allows("abc123", expected: "abc123", fromLoopback: false))
-    }
-
-    func testWrongKeyIsRefusedFromTheNetwork() {
-        XCTAssertFalse(SaveKey.allows("abc124", expected: "abc123", fromLoopback: false))
-        XCTAssertFalse(SaveKey.allows("abc12", expected: "abc123", fromLoopback: false))
-        XCTAssertFalse(SaveKey.allows("abc1234", expected: "abc123", fromLoopback: false))
-        XCTAssertFalse(SaveKey.allows("", expected: "abc123", fromLoopback: false))
-    }
-
-    func testMissingKeyIsRefusedFromTheNetwork() {
-        XCTAssertFalse(SaveKey.allows(nil, expected: "abc123", fromLoopback: false))
-    }
-
-    func testLoopbackNeedsNoKey() {
-        XCTAssertTrue(SaveKey.allows(nil, expected: "abc123", fromLoopback: true))
-        XCTAssertTrue(SaveKey.allows("wrong", expected: "abc123", fromLoopback: true))
-    }
-
-    func testRequestCarriesTheKey() throws {
-        let data = Data(#"{"v":1,"op":"hello","key":"abc"}"#.utf8)
-        XCTAssertEqual(try JSONDecoder().decode(SaveRequest.self, from: data).key, "abc")
-        XCTAssertNil(try JSONDecoder().decode(SaveRequest.self, from: Data(#"{"op":"hello"}"#.utf8)).key)
+    func testConstantTimeCompare() {
+        XCTAssertTrue(SaveKey.constantTimeEqual("abc123", "abc123"))
+        XCTAssertFalse(SaveKey.constantTimeEqual("abc124", "abc123"))
+        XCTAssertFalse(SaveKey.constantTimeEqual("abc12", "abc123"))
     }
 }

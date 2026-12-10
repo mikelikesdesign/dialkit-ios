@@ -60,11 +60,14 @@ public struct SaveRequest: Codable, Sendable {
     public var type: String?
     public var panel: String?
     public var edits: [SaveEdit]?
-    /// The save key the app was built with. Required from phones, not from loopback.
-    public var key: String?
+    /// When the app signed the request (Unix seconds), and a random one-time value, so a
+    /// signed request can't be replayed. See `SaveAuth`.
+    public var ts: Double?
+    public var nonce: String?
 
     public init(op: String, file: String? = nil, line: Int? = nil,
-                type: String? = nil, panel: String? = nil, edits: [SaveEdit]? = nil, key: String? = nil) {
+                type: String? = nil, panel: String? = nil, edits: [SaveEdit]? = nil,
+                ts: Double? = nil, nonce: String? = nil) {
         self.v = 1
         self.op = op
         self.file = file
@@ -72,7 +75,8 @@ public struct SaveRequest: Codable, Sendable {
         self.type = type
         self.panel = panel
         self.edits = edits
-        self.key = key
+        self.ts = ts
+        self.nonce = nonce
     }
 }
 
@@ -100,12 +104,22 @@ public struct SaveReply: Codable, Sendable {
     public var error: String?
     public var results: [SaveResult]?
     public var files: [String]?
+    /// For `status` from this Mac only: the folder the helper writes to, and when it started.
+    public var root: String?
+    public var started: Double?
+    public var pid: Int?
+    /// The signed request's nonce, echoed so the app knows this reply answers its request.
+    public var nonce: String?
 
-    public init(ok: Bool? = nil, error: String? = nil, results: [SaveResult]? = nil, files: [String]? = nil) {
+    public init(ok: Bool? = nil, error: String? = nil, results: [SaveResult]? = nil, files: [String]? = nil,
+                root: String? = nil, started: Double? = nil, pid: Int? = nil) {
         self.ok = ok
         self.error = error
         self.results = results
         self.files = files
+        self.root = root
+        self.started = started
+        self.pid = pid
     }
 }
 

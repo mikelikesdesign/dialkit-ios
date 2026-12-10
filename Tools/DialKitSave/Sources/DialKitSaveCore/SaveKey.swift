@@ -72,14 +72,6 @@ public enum SaveKey {
         }
     }
 
-    /// Whether a request may be answered. Loopback connections (the Simulator, Mac apps)
-    /// need no key; anything else must send the key, compared in constant time.
-    public static func allows(_ sent: String?, expected: String, fromLoopback: Bool) -> Bool {
-        if fromLoopback { return true }
-        guard let sent else { return false }
-        return constantTimeEqual(sent, expected)
-    }
-
     /// Compares every byte whatever the first difference, so timing reveals nothing about the key.
     public static func constantTimeEqual(_ a: String, _ b: String) -> Bool {
         let x = Array(a.utf8), y = Array(b.utf8)

@@ -98,36 +98,49 @@ final class DialSaveClient: ObservableObject {
         }
     }
 
-    /// Show Save only for a helper that accepts this build's key. Any other answer, even
-    /// none, keeps the old behavior of showing it, since Wi-Fi can be slow to answer.
+    /// Show Save only for a helper that accepts this build's key and proves it with a signed
+    /// reply. A device that only claims to be the helper is ignored. No answer at all keeps the
+    /// old behavior of showing Save, since Wi-Fi can be slow to answer.
     private func checkKey(with endpoint: NWEndpoint) {
         guard checkingEndpoint != endpoint else { return }
         checkingEndpoint = endpoint
         Task {
-            let reply = try? await Self.exchange(DialSourceRequest(op: "hello"), with: endpoint, timeout: 3)
+            let outcome: Result<DialSourceReply, Error>
+            do {
+                outcome = .success(try await Self.exchange(DialSourceRequest(op: "hello"), with: endpoint, timeout: 3))
+            } catch {
+                outcome = .failure(error)
+            }
             checkingEndpoint = nil
-            if reply?.error == DialSourceReply.wrongKey {
+            switch outcome {
+            case let .success(reply) where reply.error == DialSourceReply.wrongKey:
                 refuse(endpoint)
-            } else if serviceEndpoint == nil || !serviceEndpoints.contains(serviceEndpoint!) {
+                return
+            case .failure(DialSaveAuth.ReplyError.unverified):
+                refuse(endpoint, logKeyProblem: false)
+                return
+            default:
+                break
+            }
+            if serviceEndpoint == nil || !serviceEndpoints.contains(serviceEndpoint!) {
                 serviceEndpoint = endpoint
                 updateAvailability()
             }
         }
     }
 
-    private func refuse(_ endpoint: NWEndpoint) {
+    private func refuse(_ endpoint: NWEndpoint, logKeyProblem: Bool = true) {
         refusedEndpoints.insert(endpoint)
         if serviceEndpoint == endpoint {
             serviceEndpoint = nil
             updateAvailability()
         }
         #if DEBUG
-        if !loggedKeyProblem {
+        if logKeyProblem, !loggedKeyProblem {
             loggedKeyProblem = true
             print("""
             [DialKit] dialkit-save on your Mac refused this build: it has \(Self.saveKey == nil ? "no" : "a different") save key. \
-            Add the "Bundle DialKit save key" build phase (see DialKit's README), then rebuild in Debug \
-            while dialkit-save runs. Copy still works.
+            Set up Save changes as DialKit's README describes, then build and run in Debug. Copy still works.
             """)
         }
         #endif
@@ -187,7 +200,15 @@ final class DialSaveClient: ObservableObject {
         var lastReply: DialSourceReply?
         while !candidates.isEmpty {
             let endpoint = candidates.removeFirst()
-            let reply = try await Self.exchange(request, with: endpoint, timeout: Self.saveTimeout)
+            let reply: DialSourceReply
+            do {
+                reply = try await Self.exchange(request, with: endpoint, timeout: Self.saveTimeout)
+            } catch DialSaveAuth.ReplyError.unverified {
+                // Not the real helper: it couldn't sign its answer with this build's key.
+                refuse(endpoint, logKeyProblem: false)
+                lastReply = DialSourceReply(error: "A device on this network answered like dialkit-save but couldn't prove it. Nothing was saved there.")
+                continue
+            }
             if reply.error == DialSourceReply.outsideProject {
                 lastReply = reply
                 continue
@@ -206,9 +227,10 @@ final class DialSaveClient: ObservableObject {
     /// One JSON line out, one JSON line back.
     private nonisolated static func exchange(_ request: DialSourceRequest, with endpoint: NWEndpoint,
                                              timeout: TimeInterval) async throws -> DialSourceReply {
-        var request = request
-        request.key = saveKey
-        let payload = try JSONEncoder().encode(request) + Data([0x0A])
+        // Sign with the key; never send it. Only this Mac's loopback may answer unsigned.
+        let (line, nonce) = try DialSaveAuth.encode(request, key: saveKey)
+        let payload = line + Data([0x0A])
+        let requireSigned = !Self.isLoopback(endpoint)
         let connection = NWConnection(to: endpoint, using: .tcp)
         let queue = DispatchQueue(label: "DialKit.saveChanges")
         let data: Data = try await withCheckedThrowingContinuation { continuation in
@@ -252,7 +274,16 @@ final class DialSaveClient: ObservableObject {
             queue.asyncAfter(deadline: .now() + timeout) { finish(.failure(DialSaveError.timedOut)) }
             connection.start(queue: queue)
         }
-        return try JSONDecoder().decode(DialSourceReply.self, from: data)
+        return try DialSaveAuth.decodeReply(data, key: saveKey, nonce: nonce, requireSigned: requireSigned)
+    }
+
+    private nonisolated static func isLoopback(_ endpoint: NWEndpoint) -> Bool {
+        guard case let .hostPort(host, _) = endpoint else { return false }
+        switch host {
+        case let .ipv4(address): return address.isLoopback
+        case let .ipv6(address): return address.isLoopback
+        default: return false
+        }
     }
 }
 
