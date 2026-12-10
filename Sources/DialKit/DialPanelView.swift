@@ -2543,19 +2543,21 @@ private struct DialColorRow: View {
 }
 
 #if canImport(UIKit)
-/// A color well that opens the system color picker in a regular sheet.
+/// A color well that slides the system color picker up from the bottom in a sheet.
 ///
 /// SwiftUI's `ColorPicker` shows the picker as a popover that iOS turns into a sheet on iPhone,
 /// and that popover lets touches on the drawer behind it pass through: a tap on the drawer above
-/// the sheet reached the drawer's controls and left the picker open. A sheet dims everything
-/// behind it, so any tap outside closes the picker and nothing underneath reacts.
+/// the picker reached the drawer's controls and left the picker open. This presents the same
+/// picker from UIKit as a page sheet, the same size and motion as before, whose dimmed
+/// background takes the tap: one tap outside closes it and nothing underneath reacts.
 private struct DialColorWellButton: View {
     @Binding var selection: Color
-    @State private var isPresented = false
+    @State private var presenter = DialColorPickerPresenter()
 
     var body: some View {
         Button {
-            isPresented = true
+            presenter.onChange = { selection = Color(uiColor: $0) }
+            presenter.present(color: UIColor(selection))
         } label: {
             ZStack {
                 Circle()
@@ -2576,53 +2578,75 @@ private struct DialColorWellButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Color")
-        .sheet(isPresented: $isPresented) {
-            DialColorPickerSheet(selection: $selection, isPresented: $isPresented)
-                // Tall enough for the grid and the opacity slider, like the system picker.
-                .presentationDetents([.fraction(0.75), .large])
-                .ignoresSafeArea()
-        }
+        .background(DialPresentationAnchor(presenter: presenter))
     }
 }
 
-private struct DialColorPickerSheet: UIViewControllerRepresentable {
-    @Binding var selection: Color
-    @Binding var isPresented: Bool
+/// Finds the view controller to present from, through a view placed behind the well.
+private struct DialPresentationAnchor: UIViewRepresentable {
+    let presenter: DialColorPickerPresenter
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(self)
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        presenter.anchor = view
+        return view
     }
 
-    func makeUIViewController(context: Context) -> UIColorPickerViewController {
+    func updateUIView(_ view: UIView, context: Context) {
+        presenter.anchor = view
+    }
+}
+
+private final class DialColorPickerPresenter: NSObject, UIColorPickerViewControllerDelegate {
+    weak var anchor: UIView?
+    var onChange: ((UIColor) -> Void)?
+
+    /// The old picker's height: 654pt of the 791pt a sheet can use on an 874pt iPhone screen,
+    /// so its top sat 220pt below the top of the screen.
+    private static let sheetFractionOfScreen: CGFloat = 654.0 / 791.0
+
+    func present(color: UIColor) {
+        guard var top = anchor?.window?.rootViewController else { return }
+        while let next = top.presentedViewController, !next.isBeingDismissed {
+            top = next
+        }
+        guard !(top is UIColorPickerViewController) else { return }
+
         let picker = UIColorPickerViewController()
         picker.supportsAlpha = true
-        picker.selectedColor = UIColor(selection)
-        picker.delegate = context.coordinator
-        return picker
+        picker.selectedColor = color
+        // SwiftUI's ColorPicker showed no "Colors" title; match it.
+        picker.title = ""
+        picker.delegate = self
+        picker.modalPresentationStyle = .pageSheet
+        if let sheet = picker.sheetPresentationController {
+            let fraction = Self.sheetFractionOfScreen
+            sheet.detents = [
+                .custom(identifier: .init("dialColorPicker")) { context in
+                    context.maximumDetentValue * fraction
+                },
+                .large()
+            ]
+            // Dim everything behind the sheet so a tap outside closes it instead of reaching
+            // the drawer.
+            sheet.largestUndimmedDetentIdentifier = nil
+        }
+        top.present(picker, animated: true)
     }
 
-    func updateUIViewController(_ picker: UIColorPickerViewController, context: Context) {
-        context.coordinator.parent = self
+    func colorPickerViewController(
+        _ viewController: UIColorPickerViewController,
+        didSelect color: UIColor,
+        continuously: Bool
+    ) {
+        // Live, like the system well: the design updates while the color is dragged.
+        onChange?(color)
     }
 
-    final class Coordinator: NSObject, UIColorPickerViewControllerDelegate {
-        var parent: DialColorPickerSheet
-
-        init(_ parent: DialColorPickerSheet) {
-            self.parent = parent
-        }
-
-        func colorPickerViewController(
-            _ viewController: UIColorPickerViewController,
-            didSelect color: UIColor,
-            continuously: Bool
-        ) {
-            // Live, like the system well: the design updates while the color is dragged.
-            parent.selection = Color(uiColor: color)
-        }
-
-        func colorPickerViewControllerDidFinish(_ viewController: UIColorPickerViewController) {
-            parent.isPresented = false
+    func colorPickerViewControllerDidFinish(_ viewController: UIColorPickerViewController) {
+        if viewController.presentingViewController != nil, !viewController.isBeingDismissed {
+            viewController.dismiss(animated: true)
         }
     }
 }
