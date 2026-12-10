@@ -29,6 +29,7 @@ package final class AnyDialPanelBox: ObservableObject, Identifiable {
     private var copyTextProvider: (() -> String)?
     private var keyedCopyTextProvider: ((Set<String>) -> String)?
     private var sourceEditsProvider: (() -> [DialSourceEdit])?
+    private var hasSourceChangesProvider: (() -> Bool)?
     private var markSourceSavedHandler: ((Set<String>) -> Void)?
     package private(set) var sourceSite: DialSourceSite?
     package private(set) var modelTypeName = ""
@@ -48,6 +49,7 @@ package final class AnyDialPanelBox: ObservableObject, Identifiable {
     package var copyInstructionText: String { copyTextProvider?() ?? "" }
     package func copyInstructionText(keys: Set<String>) -> String { keyedCopyTextProvider?(keys) ?? "" }
     package var sourceEdits: [DialSourceEdit] { sourceEditsProvider?() ?? [] }
+    package var hasSourceChanges: Bool { hasSourceChangesProvider?() ?? false }
     package func markSourceSaved(keys: Set<String>) { markSourceSavedHandler?(keys) }
 
     package func accordionExpanded(for id: String, default defaultValue: Bool) -> Bool {
@@ -100,6 +102,7 @@ package final class AnyDialPanelBox: ObservableObject, Identifiable {
         copyTextProvider = { [weak state] in state?.copyInstructionText() ?? "" }
         keyedCopyTextProvider = { [weak state] keys in state?.copyInstructionText(keys: keys) ?? "" }
         sourceEditsProvider = { [weak state] in state?.sourceEdits() ?? [] }
+        hasSourceChangesProvider = { [weak state] in state?.hasSourceChanges ?? false }
         markSourceSavedHandler = { [weak state] keys in state?.markSourceSaved(keys: keys) }
         sourceSite = state.sourceSite
         modelTypeName = state.modelTypeName

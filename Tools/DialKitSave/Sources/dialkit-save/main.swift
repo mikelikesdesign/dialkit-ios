@@ -52,6 +52,40 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
+// MARK: - Who may connect
+
+/// Only this Mac and devices on the local network: loopback, private IPv4 ranges,
+/// link-local and unique-local IPv6. Connections over a VPN or a public address are refused.
+func isLocalNetwork(_ endpoint: NWEndpoint) -> Bool {
+    guard case let .hostPort(host, _) = endpoint else { return false }
+    switch host {
+    case let .ipv4(address):
+        let b = [UInt8](address.rawValue)
+        guard b.count == 4 else { return false }
+        return b[0] == 127 || b[0] == 10 || (b[0] == 172 && (16...31).contains(b[1]))
+            || (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254)
+    case let .ipv6(address):
+        if address.isLoopback || address.isLinkLocal { return true }
+        if let mapped = address.asIPv4 { return isLocalNetwork(.hostPort(host: .ipv4(mapped), port: 0)) }
+        let b = [UInt8](address.rawValue)
+        return b.count == 16 && (b[0] & 0xFE) == 0xFC
+    default:
+        return false
+    }
+}
+
+/// Request text shown in the log: no control or invisible characters, and kept short,
+/// so a request can't rewrite or hide lines in this terminal.
+func printable(_ text: String) -> String {
+    let cleaned = String(String.UnicodeScalarView(text.unicodeScalars.map { scalar in
+        switch scalar.properties.generalCategory {
+        case .control, .format, .lineSeparator, .paragraphSeparator: return "?"
+        default: return scalar
+        }
+    }))
+    return cleaned.count > 120 ? String(cleaned.prefix(120)) + "…" : cleaned
+}
+
 // MARK: - Server
 
 final class Server {
@@ -108,6 +142,10 @@ final class Server {
     }
 
     func handle(_ connection: NWConnection) {
+        guard isLocalNetwork(connection.endpoint) else {
+            connection.cancel()
+            return
+        }
         var buffer = Data()
         func receive() {
             connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] chunk, _, isComplete, error in
@@ -154,13 +192,13 @@ final class Server {
 
     func log(_ outcome: SourceSaver.Outcome, panel: String?) {
         let saved = outcome.results.filter(\.saved).count
-        let name = panel.map { " from \"\($0)\"" } ?? ""
+        let name = panel.map { " from \"\(printable($0))\"" } ?? ""
         if saved > 0 {
             let files = outcome.files.isEmpty ? "your code (already up to date)" : outcome.files.joined(separator: ", ")
             print("[dialkit] saved \(saved) value\(saved == 1 ? "" : "s")\(name) to \(files)")
         }
         for skipped in outcome.results where !skipped.saved {
-            print("[dialkit]   skipped \(skipped.path): \(skipped.reason ?? "not written")")
+            print("[dialkit]   skipped \(printable(skipped.path)): \(printable(skipped.reason ?? "not written"))")
         }
     }
 }

@@ -47,7 +47,7 @@ public final class SourceSaver {
         if let path = request.file {
             let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
             if !contains(url) {
-                initialProblem = "\(url.lastPathComponent) isn't inside the folder dialkit-save is watching (\(root.path))"
+                initialProblem = "\(url.lastPathComponent) isn't inside the folder dialkit-save is watching"
             } else if let parsed = session.parsed(url) {
                 siteFile = parsed
                 if let call = Self.panelCall(in: parsed, line: request.line ?? 0) {
@@ -62,7 +62,7 @@ public final class SourceSaver {
                         if let initialAsCall = initial.as(FunctionCallExprSyntax.self) {
                             initialCall = initialAsCall
                         } else {
-                            initialProblem = "the panel's initial value comes from `\(initial.trimmedDescription)`, so DialKit can't tell where to write"
+                            initialProblem = "the panel's initial value isn't a `Model(...)` call, so DialKit can't tell where to write"
                         }
                     }
                 } else {
@@ -314,7 +314,7 @@ private final class Session {
         switch new {
         case let .number(value):
             guard let literal = NumberLiteral(expression) else {
-                return skip("its value in code is `\(expression.trimmedDescription)`, not a number DialKit can replace")
+                return skip("its value in code isn't a number literal")
             }
             guard let text = SwiftLiteral.number(value, preferInteger: literal.isInteger) else {
                 return skip("\(value) can't be written as a Swift number")
@@ -323,7 +323,7 @@ private final class Session {
 
         case let .bool(value):
             guard expression.is(BooleanLiteralExprSyntax.self) else {
-                return skip("its value in code is `\(expression.trimmedDescription)`, not `true` or `false`")
+                return skip("its value in code isn't `true` or `false`")
             }
             return replace(with: value ? "true" : "false")
 
@@ -331,7 +331,7 @@ private final class Session {
             guard let literal = expression.as(StringLiteralExprSyntax.self),
                   literal.openingQuote.tokenKind == .stringQuote,
                   literal.segments.allSatisfy({ $0.is(StringSegmentSyntax.self) }) else {
-                return skip("its value in code is `\(expression.trimmedDescription)`, not a plain string")
+                return skip("its value in code isn't a plain string literal")
             }
             return replace(with: SwiftLiteral.string(value))
 
@@ -340,7 +340,7 @@ private final class Session {
             if let motion = SwiftLiteral.motion(new) {
                 let explicitType = ["DialSpring", "DialTransition"].first { text.hasPrefix($0) }
                 guard text.hasPrefix(".") || explicitType != nil else {
-                    return skip("its value in code is `\(text)`, which DialKit can't replace")
+                    return skip("its value in code isn't a DialSpring or DialTransition value DialKit can replace")
                 }
                 return replace(with: (explicitType ?? "") + motion)
             }
@@ -351,7 +351,7 @@ private final class Session {
             if changed.isEmpty { return [] }
 
             guard let call = expression.as(FunctionCallExprSyntax.self) else {
-                return skip("its value comes from `\(text)`, which DialKit can't edit")
+                return skip("its value in code is computed, so DialKit can't edit it")
             }
             let called = call.calledExpression.trimmedDescription
             let typeName: String?
@@ -373,7 +373,7 @@ private final class Session {
                                             preferring: file, key: key, path: fieldPath)
                 } else {
                     results.append(SaveResult(key: key, path: fieldPath, saved: false,
-                                              reason: "couldn't tell which type `\(text)` creates"))
+                                              reason: "couldn't tell which type its value creates"))
                 }
             }
             return results
@@ -464,7 +464,12 @@ public enum SwiftLiteral {
             case "\t": out += "\\t"
             case "\0": out += "\\0"
             default:
-                if scalar.value < 0x20 || scalar.value == 0x7F {
+                // Control and invisible formatting characters (including bidi overrides and
+                // zero-width spaces) are written as escapes so they can't hide in the source.
+                if scalar.value < 0x20 || scalar.value == 0x7F || scalar.properties.generalCategory == .format
+                    || scalar.properties.generalCategory == .control
+                    || scalar.properties.generalCategory == .lineSeparator
+                    || scalar.properties.generalCategory == .paragraphSeparator {
                     out += "\\u{\(String(scalar.value, radix: 16))}"
                 } else {
                     out.unicodeScalars.append(scalar)

@@ -66,7 +66,8 @@ struct DialCopyAndSaveButtons: View {
 
     // MARK: - Save changes
 
-    private var hasChanges: Bool { !panel.sourceEdits.isEmpty }
+    // Read on every render, so every slider tick: keep it to an Equatable check.
+    private var hasChanges: Bool { panel.hasSourceChanges }
 
     private var saveDisabled: Bool { save == .idle && !hasChanges }
 
@@ -99,10 +100,10 @@ struct DialCopyAndSaveButtons: View {
         .accessibilityValue(saveLabel == "Save changes" ? "" : saveLabel)
         .accessibilityHint(saveHint)
         .help(saveHint)
-        .onChange(of: panel.sourceEdits.map(\.key)) { _, keys in
-            // A new edit ends any result on show. A save itself empties the edits;
+        .onChange(of: panel.hasSourceChanges) { _, changed in
+            // A new edit ends any result on show. A save itself clears the changes;
             // that must not end the Saved face it just put up.
-            if keys.isEmpty { return }
+            if !changed { return }
             if case .saving = save { return }
             if save != .idle {
                 resetTask?.cancel()

@@ -702,7 +702,7 @@ The Simulator works with no setup. To save from an iPhone on the same Wi-Fi as y
 <string>DialKit finds dialkit-save on your Mac to save tuned values into your code.</string>
 ```
 
-The first time you press Save, iOS asks once to allow local network access. While the helper runs, any device on the same network can save values into your project, so run it on networks you trust, or run `dialkit-save --no-lan` to accept the Simulator only. The helper only replaces literal values in `.swift` files under its folder, and prints every save.
+If you use a separate Info.plist for Debug, add the keys there only, since Release builds don't need them. The first time you press Save, iOS asks once to allow local network access. While the helper runs, any device on the same network can save values into your project, so run it on networks you trust, or run `dialkit-save --no-lan` to accept the Simulator only. It refuses connections that don't come from this Mac or a private local network address. The helper only replaces literal values in `.swift` files under its folder, and prints every save.
 
 ### What gets written
 

@@ -332,6 +332,12 @@ public final class DialPanelState<Model: Codable & Equatable>: ObservableObject,
     }
 
     /// Top-level properties whose current values differ from your code.
+    /// Whether any value differs from your code. Cheap enough to check on every
+    /// slider tick; `sourceEdits()` encodes the model and runs only on Save.
+    package var hasSourceChanges: Bool {
+        values != sourceDefaults
+    }
+
     package func sourceEdits() -> [DialSourceEdit] {
         dialSourceEdits(values: values, defaults: sourceDefaults)
     }
