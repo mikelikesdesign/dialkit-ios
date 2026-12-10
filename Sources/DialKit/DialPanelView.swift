@@ -2505,9 +2505,13 @@ private struct DialColorRow: View {
                 }
                 .onSubmit(commitDraft)
 
+            #if canImport(UIKit)
+            DialColorWellButton(selection: pickerBinding)
+            #else
             ColorPicker("", selection: pickerBinding, supportsOpacity: true)
                 .labelsHidden()
                 .frame(width: 24, height: 24)
+            #endif
         }
         .frame(height: 36)
         .padding(.horizontal, 12)
@@ -2539,6 +2543,90 @@ private struct DialColorRow: View {
 }
 
 #if canImport(UIKit)
+/// A color well that opens the system color picker in a regular sheet.
+///
+/// SwiftUI's `ColorPicker` shows the picker as a popover that iOS turns into a sheet on iPhone,
+/// and that popover lets touches on the drawer behind it pass through: a tap on the drawer above
+/// the sheet reached the drawer's controls and left the picker open. A sheet dims everything
+/// behind it, so any tap outside closes the picker and nothing underneath reacts.
+private struct DialColorWellButton: View {
+    @Binding var selection: Color
+    @State private var isPresented = false
+
+    var body: some View {
+        Button {
+            isPresented = true
+        } label: {
+            ZStack {
+                Circle()
+                    .strokeBorder(
+                        AngularGradient(
+                            colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red],
+                            center: .center
+                        ),
+                        lineWidth: 3
+                    )
+                Circle()
+                    .fill(selection)
+                    .padding(4.5)
+            }
+            .frame(width: 24, height: 24)
+            // Same 24pt size as the system well, with a little extra room to tap.
+            .contentShape(Rectangle().inset(by: -6))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Color")
+        .sheet(isPresented: $isPresented) {
+            DialColorPickerSheet(selection: $selection, isPresented: $isPresented)
+                // Tall enough for the grid and the opacity slider, like the system picker.
+                .presentationDetents([.fraction(0.75), .large])
+                .ignoresSafeArea()
+        }
+    }
+}
+
+private struct DialColorPickerSheet: UIViewControllerRepresentable {
+    @Binding var selection: Color
+    @Binding var isPresented: Bool
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeUIViewController(context: Context) -> UIColorPickerViewController {
+        let picker = UIColorPickerViewController()
+        picker.supportsAlpha = true
+        picker.selectedColor = UIColor(selection)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ picker: UIColorPickerViewController, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class Coordinator: NSObject, UIColorPickerViewControllerDelegate {
+        var parent: DialColorPickerSheet
+
+        init(_ parent: DialColorPickerSheet) {
+            self.parent = parent
+        }
+
+        func colorPickerViewController(
+            _ viewController: UIColorPickerViewController,
+            didSelect color: UIColor,
+            continuously: Bool
+        ) {
+            // Live, like the system well: the design updates while the color is dragged.
+            parent.selection = Color(uiColor: color)
+        }
+
+        func colorPickerViewControllerDidFinish(_ viewController: UIColorPickerViewController) {
+            parent.isPresented = false
+        }
+    }
+}
+
 private struct DialSliderInteractionSurface: UIViewRepresentable {
     let onTouchBegan: () -> Void
     let onPanBegan: (CGSize, CGRect) -> Void
