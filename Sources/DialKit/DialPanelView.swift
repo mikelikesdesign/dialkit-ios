@@ -801,6 +801,9 @@ struct DialDrawerHost: View {
                                 .onTapGesture {
                                     hideDrawer()
                                 }
+                                // Gone at once when the drawer closes, so a quick tap on the
+                                // returning button reaches it instead of this backdrop.
+                                .transition(.identity)
                         }
 
                         DialDrawerPanel(
@@ -839,7 +842,10 @@ struct DialDrawerHost: View {
                     }
                 }
 
-                if showsFAB && !showsDrawerOverlay {
+                #if canImport(UIKit)
+                // Always mounted: the button fades itself in UIKit, so it takes taps while it
+                // fades in and keeps its place instead of being rebuilt after every close.
+                if showsFAB {
                     ZStack(alignment: .topLeading) {
                         Color.clear
                             .allowsHitTesting(false)
@@ -847,8 +853,19 @@ struct DialDrawerHost: View {
                         fabOverlay(in: proxy)
                     }
                     .ignoresSafeArea()
-                    .transition(.opacity)
                 }
+                #else
+                if showsFAB && fabIsVisible {
+                    ZStack(alignment: .topLeading) {
+                        Color.clear
+                            .allowsHitTesting(false)
+
+                        fabOverlay(in: proxy)
+                    }
+                    .ignoresSafeArea()
+                    .transition(.opacity.animation(fabAppearanceAnimation))
+                }
+                #endif
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea()
@@ -870,6 +887,12 @@ struct DialDrawerHost: View {
         .onChange(of: externalPresentationValue) { _, newValue in
             handleExternalPresentationChange(newValue)
         }
+    }
+
+    /// The button comes back as soon as the drawer starts closing, while the drawer is still
+    /// sliding away underneath; it stays hidden from the tap until the drawer is closed again.
+    private var fabIsVisible: Bool {
+        !showsDrawerOverlay || (drawerPresentation == .hidden && pendingDrawerPresentation == nil)
     }
 
     private var activeDrawerPresentation: DialDrawerPresentation {
@@ -1039,6 +1062,7 @@ struct DialDrawerHost: View {
             safeAreaInsets: proxy.safeAreaInsets.uiEdgeInsets,
             initialPosition: position,
             position: $fabPosition,
+            isVisible: fabIsVisible,
             action: { presentDrawer(.medium) }
         )
         #else
@@ -1861,6 +1885,7 @@ private struct DraggableFABOverlay: UIViewRepresentable {
     let safeAreaInsets: UIEdgeInsets
     let initialPosition: DialPosition
     @Binding var position: CGPoint?
+    let isVisible: Bool
     let action: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -1877,15 +1902,28 @@ private struct DraggableFABOverlay: UIViewRepresentable {
 
         context.coordinator.containerView = view
         context.coordinator.fabView = fabView
+        context.coordinator.setVisible(isVisible, animated: false)
+        // Place the button again whenever UIKit gives the container its real size. A fresh
+        // overlay (after each drawer close) gets no further SwiftUI update once it is sized.
+        view.onBoundsChange = { [weak coordinator = context.coordinator] in
+            coordinator?.updateLayout()
+        }
         return view
     }
 
     func updateUIView(_ uiView: FABContainerView, context: Context) {
-        let effectiveSize = uiView.bounds.size == .zero ? containerSize : uiView.bounds.size
-        context.coordinator.containerSize = effectiveSize == .zero ? containerSize : effectiveSize
+        // The overlay ignores the safe area, so before UIKit sizes it the best guess is the
+        // proxy's size plus its insets. The bare proxy size is short by the insets and put
+        // the button 96pt too high on an iPhone with a notch.
+        let fullSize = CGSize(
+            width: containerSize.width + safeAreaInsets.left + safeAreaInsets.right,
+            height: containerSize.height + safeAreaInsets.top + safeAreaInsets.bottom
+        )
+        context.coordinator.containerSize = uiView.bounds.size == .zero ? fullSize : uiView.bounds.size
         context.coordinator.safeAreaInsets = safeAreaInsets
         context.coordinator.initialPosition = initialPosition
         context.coordinator.updateLayout()
+        context.coordinator.setVisible(isVisible, animated: true)
     }
 
     final class Coordinator: NSObject {
@@ -1907,6 +1945,7 @@ private struct DraggableFABOverlay: UIViewRepresentable {
         private var restSize: CGSize = .zero
         private var restInsets: UIEdgeInsets = .zero
         private var isPanning = false
+        private var isOpening = false
         /// Set once someone drags the button; until then it always sits at its default spot.
         private var userMoved = false
 
@@ -1950,7 +1989,7 @@ private struct DraggableFABOverlay: UIViewRepresentable {
         }
 
         func updateLayout() {
-            guard let fabView else { return }
+            guard let fabView, !isOpening else { return }
             fabView.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
             fabView.layer.shadowPath = UIBezierPath(ovalIn: fabView.bounds).cgPath
             let liveSize = resolvedContainerSize()
@@ -1972,7 +2011,7 @@ private struct DraggableFABOverlay: UIViewRepresentable {
             if userMoved, let currentCenter {
                 base = currentCenter
             } else if let saved = position.wrappedValue {
-                base = snappedToSide(saved, in: restSize)
+                base = saved
             } else {
                 base = dialDefaultFABCenter(
                     for: initialPosition,
@@ -2003,7 +2042,34 @@ private struct DraggableFABOverlay: UIViewRepresentable {
             if !isPanning { currentCenter = targetCenter }
         }
 
+        private var isVisible: Bool?
+
+        /// Fades the button in UIKit with `.allowUserInteraction`, so a tap during the fade-in
+        /// lands. (A SwiftUI opacity transition on a UIKit view blocks touches until it ends.)
+        func setVisible(_ visible: Bool, animated: Bool) {
+            guard let fabView, let containerView, visible != isVisible else { return }
+            isVisible = visible
+            containerView.isUserInteractionEnabled = visible
+            if visible {
+                isOpening = false
+                updateLayout()
+            }
+            let changes = { fabView.alpha = visible ? 1 : 0 }
+            guard animated else {
+                changes()
+                return
+            }
+            UIView.animate(
+                withDuration: visible ? 0.2 : 0.16,
+                delay: 0,
+                options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut],
+                animations: changes
+            )
+        }
+
         @objc private func handleTap() {
+            // The drawer is about to replace the button; keep it exactly where it was tapped.
+            isOpening = true
             action()
         }
 
@@ -2038,14 +2104,20 @@ private struct DraggableFABOverlay: UIViewRepresentable {
                 currentCenter = nextCenter
 
             case .ended, .cancelled, .failed:
-                // The button always rests against the left or right side, 16pt from the edge.
-                let finalCenter = snappedToSide(
+                // The button stays where it was dropped, only kept on screen.
+                let finalCenter = dialClampedFABCenter(
                     CGPoint(x: panStartCenter.x + translation.x, y: panStartCenter.y + translation.y),
-                    in: effectiveContainerSize
+                    in: effectiveContainerSize,
+                    safeAreaInsets: restInsets,
+                    diameter: diameter,
+                    horizontalMargin: horizontalMargin,
+                    topMargin: topMargin,
+                    bottomMargin: bottomMargin
                 )
-                UIView.animate(withDuration: 0.22, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
-                    fabView.center = finalCenter
-                }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                fabView.center = finalCenter
+                CATransaction.commit()
                 currentCenter = finalCenter
                 isPanning = false
                 DispatchQueue.main.async {
@@ -2056,20 +2128,6 @@ private struct DraggableFABOverlay: UIViewRepresentable {
             default:
                 break
             }
-        }
-
-        /// Moves a point to the nearer side of the container, at the horizontal margin.
-        private func snappedToSide(_ point: CGPoint, in size: CGSize) -> CGPoint {
-            let x: CGFloat = point.x < size.width / 2 ? 0 : size.width
-            return dialClampedFABCenter(
-                CGPoint(x: x, y: point.y),
-                in: size,
-                safeAreaInsets: restInsets,
-                diameter: diameter,
-                horizontalMargin: horizontalMargin,
-                topMargin: topMargin,
-                bottomMargin: bottomMargin
-            )
         }
 
         private func animateDragging(_ dragging: Bool, on view: UIView) {
@@ -2094,6 +2152,15 @@ private struct DraggableFABOverlay: UIViewRepresentable {
 
 private final class FABContainerView: UIView {
     weak var fabView: UIView?
+    var onBoundsChange: (() -> Void)?
+    private var lastLaidOutSize: CGSize = .zero
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.size != lastLaidOutSize else { return }
+        lastLaidOutSize = bounds.size
+        onBoundsChange?()
+    }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         guard let fabView else { return false }
