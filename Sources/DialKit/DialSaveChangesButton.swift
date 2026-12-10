@@ -57,10 +57,10 @@ struct DialCopyAndSaveButtons: View {
                 copyButton(wide: true)
             }
         }
-        // Appear with the rest of the drawer. Without this, the buttons' first layout (and
-        // Save showing up once the helper answers) picked up the drawer's open animation
-        // and slid in. The labels' own state animations below still run.
-        .transaction { $0.animation = nil }
+        // Save showing up once the helper answers must not ride along with the drawer's
+        // open animation and slide in. Only that switch is unanimated; the row still moves
+        // with the drawer. DialRoot starts looking for the helper before the drawer opens.
+        .animation(nil, value: showsSave)
         .onAppear { client.start() }
         .onDisappear {
             resetTask?.cancel()
