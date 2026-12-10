@@ -219,6 +219,13 @@ package let dialDrawerToolbarBottomPadding: CGFloat = 6
 package let dialVersionsRowHeight: CGFloat = 1 + 6 + 44
 package let dialVersionsRowBottomPadding: CGFloat = 6
 package let dialVersionsRowSectionHeight: CGFloat = dialVersionsRowHeight + dialVersionsRowBottomPadding
+/// Empty space the version strip keeps under its labels (its 3pt scroll padding and 5pt bottom
+/// padding). The hairline below the strip moves up by this much so its gaps match.
+package let dialVersionStripTrailingSpace: CGFloat = 3 + 5
+/// The hairline that closes the versions area before the controls, as on web: 6pt, 1pt, 6pt,
+/// the same spacing as the hairline above New version. When it follows the version strip, it
+/// sits `dialVersionStripTrailingSpace` higher so the visible gaps stay 6pt.
+package let dialVersionsDividerSectionHeight: CGFloat = 6 + 1 + 6 - dialVersionStripTrailingSpace
 
 package struct DialSectionDividerVisibility: Equatable {
     package let showsTopDivider: Bool
@@ -1149,8 +1156,9 @@ private struct DialDrawerPanel: View {
         )
         let stripHeight = panel.presets.isEmpty ? 0 : preferredStripHeight
         // When space is tight, scroll the strip with the controls so both stay reachable.
-        let pinsStrip = stripHeight > 0 && controlsHeightCap >= stripHeight + dialVersionsRowSectionHeight + 44
-        let pinnedHeight = pinsStrip ? stripHeight + dialVersionsRowSectionHeight : 0
+        let pinsStrip = stripHeight > 0
+            && controlsHeightCap >= stripHeight + dialVersionsRowSectionHeight + dialVersionsDividerSectionHeight + 44
+        let pinnedHeight = pinsStrip ? stripHeight + dialVersionsRowSectionHeight + dialVersionsDividerSectionHeight : 0
         let intrinsicHeight = dialDrawerChromeHeight(panelCount: panels.count) + pinnedHeight + measuredControlsContentHeight
         let resolvedHeight = dialResolvedDrawerHeight(
             presentation: effectivePresentation,
@@ -1345,6 +1353,10 @@ private struct DialPanelControlsView: View {
                         .padding(.bottom, dialVersionsRowBottomPadding)
                     versionStrip
                         .padding(.horizontal, dialDrawerContentInset)
+                    versionsDivider
+                        .padding(.top, 6 - dialVersionStripTrailingSpace)
+                        .padding(.bottom, 6)
+                        .padding(.horizontal, dialDrawerContentInset)
                 }
 
                 controlsViewport
@@ -1422,6 +1434,11 @@ private struct DialPanelControlsView: View {
                     versionStrip
                 }
             }
+            if !pinsVersionStrip {
+                // The stack's 6pt spacing puts even gaps above and below it.
+                versionsDivider
+                    .padding(.top, versionStripHeight > 0 ? -dialVersionStripTrailingSpace : 0)
+            }
             controlList(panel.controls, measurement: measurement)
         }
         .padding(.horizontal, dialDrawerContentInset)
@@ -1468,6 +1485,13 @@ private struct DialPanelControlsView: View {
                 .frame(height: 1)
             versionButtons
         }
+    }
+
+    /// The hairline between the versions area and the controls, as on web.
+    private var versionsDivider: some View {
+        Rectangle()
+            .fill(DialTheme.border)
+            .frame(height: 1)
     }
 
     private var versionButtons: some View {
