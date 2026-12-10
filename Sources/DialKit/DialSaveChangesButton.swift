@@ -99,8 +99,10 @@ struct DialCopyAndSaveButtons: View {
         .accessibilityValue(saveLabel == "Save changes" ? "" : saveLabel)
         .accessibilityHint(saveHint)
         .help(saveHint)
-        .onChange(of: panel.sourceEdits.map(\.key)) { _, _ in
-            // A new edit ends any result on show.
+        .onChange(of: panel.sourceEdits.map(\.key)) { _, keys in
+            // A new edit ends any result on show. A save itself empties the edits;
+            // that must not end the Saved face it just put up.
+            if keys.isEmpty { return }
             if case .saving = save { return }
             if save != .idle {
                 resetTask?.cancel()
