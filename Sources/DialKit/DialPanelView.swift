@@ -1965,19 +1965,17 @@ private struct DraggableFABOverlay: UIViewRepresentable {
                 bottomMargin: bottomMargin
             )
             let sizeChanged = lastContainerSize != effectiveContainerSize
-            // Until someone drags the button, place it at its default spot whenever the
-            // container's size changes. The first layout can run before the container has its
-            // final size; reusing that first spot left the button stranded toward the middle on
-            // some iPhones. Safe-area changes alone (e.g. while the drawer opens) don't move it.
+            // Once the button is placed, keep it where it is unless the container's size
+            // changes. Safe-area changes alone (e.g. while the drawer opens) must not move it.
+            // On a size change, go back to the remembered spot or the default one. The first
+            // layout can run before the container has its final size.
             let base: CGPoint
-            if userMoved, let currentCenter {
+            if let currentCenter, userMoved || !sizeChanged {
                 base = currentCenter
             } else if let saved = position.wrappedValue {
-                base = saved
-            } else if sizeChanged || currentCenter == nil {
-                base = defaultCenter
+                base = snappedToSide(saved, in: effectiveContainerSize)
             } else {
-                base = currentCenter ?? defaultCenter
+                base = defaultCenter
             }
             let targetCenter = dialClampedFABCenter(
                 base,
@@ -2035,19 +2033,14 @@ private struct DraggableFABOverlay: UIViewRepresentable {
                 currentCenter = nextCenter
 
             case .ended, .cancelled, .failed:
-                let finalCenter = dialClampedFABCenter(
+                // The button always rests against the left or right side, 16pt from the edge.
+                let finalCenter = snappedToSide(
                     CGPoint(x: panStartCenter.x + translation.x, y: panStartCenter.y + translation.y),
-                    in: effectiveContainerSize,
-                    safeAreaInsets: safeAreaInsets,
-                    diameter: diameter,
-                    horizontalMargin: horizontalMargin,
-                    topMargin: topMargin,
-                    bottomMargin: bottomMargin
+                    in: effectiveContainerSize
                 )
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                fabView.center = finalCenter
-                CATransaction.commit()
+                UIView.animate(withDuration: 0.22, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+                    fabView.center = finalCenter
+                }
                 currentCenter = finalCenter
                 isPanning = false
                 DispatchQueue.main.async {
@@ -2058,6 +2051,20 @@ private struct DraggableFABOverlay: UIViewRepresentable {
             default:
                 break
             }
+        }
+
+        /// Moves a point to the nearer side of the container, at the horizontal margin.
+        private func snappedToSide(_ point: CGPoint, in size: CGSize) -> CGPoint {
+            let x: CGFloat = point.x < size.width / 2 ? 0 : size.width
+            return dialClampedFABCenter(
+                CGPoint(x: x, y: point.y),
+                in: size,
+                safeAreaInsets: safeAreaInsets,
+                diameter: diameter,
+                horizontalMargin: horizontalMargin,
+                topMargin: topMargin,
+                bottomMargin: bottomMargin
+            )
         }
 
         private func animateDragging(_ dragging: Bool, on view: UIView) {
