@@ -1,5 +1,8 @@
 import SwiftUI
 import DialKitCore
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// The toolbar's Copy button and, when `dialkit-save` is running on your Mac,
 /// a Save changes button that writes the tuned values into your code.
