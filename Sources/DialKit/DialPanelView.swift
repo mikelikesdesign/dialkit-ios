@@ -2581,6 +2581,10 @@ private final class DialHorizontalIntentPanGestureRecognizer: UIGestureRecognize
 private struct DialSliderRow: View {
     let title: String
     let slider: DialResolvedSlider
+    /// The value when the parent built this row. Stored, not read through `slider.get`,
+    /// so SwiftUI sees the row change on every tick. With only the closures as inputs it
+    /// can treat the row as unchanged and skip redrawing it until the drag ends.
+    private let value: Double
 
     @State private var isInteracting = false
     @State private var interactionStartValue: Double?
@@ -2589,8 +2593,10 @@ private struct DialSliderRow: View {
     @State private var feedbackGenerator: UISelectionFeedbackGenerator?
     #endif
 
-    private var value: Double {
-        slider.get()
+    init(title: String, slider: DialResolvedSlider) {
+        self.title = title
+        self.slider = slider
+        self.value = slider.get()
     }
 
     private var progress: CGFloat {
