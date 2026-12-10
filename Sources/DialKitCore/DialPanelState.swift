@@ -33,6 +33,10 @@ public final class DialPanelState<Model: Codable & Equatable>: ObservableObject,
     private let onAction: ((String) -> Void)?
     package let panelBox: AnyDialPanelBox
 
+    // Save changes needs the absolute path of the file that creates the panel. Debug builds
+    // record it with #filePath; release builds use #fileID so no path from the developer's
+    // Mac is compiled into a shipped app.
+    #if DEBUG
     /// Supply `copyValues` when Codable does not preserve all version state.
     /// It must return an equivalent model with independent mutable references,
     /// without mutating the supplied model. Persisted archives still use Codable.
@@ -52,6 +56,27 @@ public final class DialPanelState<Model: Codable & Equatable>: ObservableObject,
                   copyValues: copyValues, onAction: onAction,
                   sourceSite: DialSourceSite(file: sourceFile, line: sourceLine))
     }
+    #else
+    /// Supply `copyValues` when Codable does not preserve all version state.
+    /// It must return an equivalent model with independent mutable references,
+    /// without mutating the supplied model. Persisted archives still use Codable.
+    public convenience init(
+        id: UUID = UUID(),
+        name: String,
+        initial: Model,
+        controls: [DialControl<Model>],
+        persistKey: String? = nil,
+        copyValues: ((Model) throws -> Model)? = nil,
+        onAction: ((String) -> Void)? = nil,
+        sourceFile: String = #fileID,
+        sourceLine: Int = #line
+    ) {
+        self.init(id: id, name: name, initial: initial, controls: controls,
+                  versionStorage: persistKey.map { DialVersionStorage($0) },
+                  copyValues: copyValues, onAction: onAction,
+                  sourceSite: DialSourceSite(file: sourceFile, line: sourceLine))
+    }
+    #endif
 
     init(id: UUID = UUID(), name: String, initial: Model, controls: [DialControl<Model>],
          versionStorage: DialVersionStorage<Model>?, copyValues: ((Model) throws -> Model)? = nil,

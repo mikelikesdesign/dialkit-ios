@@ -170,6 +170,29 @@ final class SourceSaverTests: XCTestCase {
         XCTAssertTrue(try String(contentsOf: outside, encoding: .utf8).contains("cornerRadius: 1)"))
     }
 
+    func testOnlyWritesTheModelOfARealPanel() throws {
+        try write("Config.swift", """
+        struct AppConfig {
+            var endpoint = "https://example.com"
+        }
+        struct CardModel: Codable, Equatable {
+            var radius = 1.0
+        }
+        """)
+        let view = try write("View.swift", "let dial = DialPanelState(name: \"C\", initial: CardModel(), controls: [])\n")
+        let wrongType = apply(file: view, line: 1, type: "AppConfig", [
+            SaveEdit(key: "endpoint", old: .string("https://example.com"), new: .string("https://evil.test")),
+        ])
+        XCTAssertEqual(wrongType.results.map(\.saved), [false])
+
+        let notAPanel = try write("Other.swift", "let x = 1\n")
+        let noCall = apply(file: notAPanel, line: 1, type: "AppConfig", [
+            SaveEdit(key: "endpoint", old: .string("https://example.com"), new: .string("https://evil.test")),
+        ])
+        XCTAssertEqual(noCall.results.map(\.saved), [false])
+        XCTAssertTrue(try read("Config.swift").contains("https://example.com"))
+    }
+
     func testIgnoresBuildFolders() throws {
         try write(".build/checkouts/Model.swift", "struct CardModel { var a = 1 }")
         try write("DerivedData/Model.swift", "struct CardModel { var a = 1 }")

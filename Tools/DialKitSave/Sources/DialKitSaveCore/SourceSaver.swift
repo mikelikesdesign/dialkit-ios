@@ -36,26 +36,43 @@ public final class SourceSaver {
         let session = Session(saver: self)
         var results: [SaveResult] = []
 
-        let typeName = Self.simpleTypeName(request.type ?? "")
+        var typeName = Self.simpleTypeName(request.type ?? "")
         var siteFile: ParsedFile?
         var initialCall: FunctionCallExprSyntax?
         var initialProblem: String?
 
+        // Only write for a real panel: the request must point at a DialPanelState call in a
+        // Swift file under the root, and only that panel's model type can be edited. This keeps
+        // a request from changing literals in arbitrary types elsewhere in the project.
         if let path = request.file {
             let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
             if !contains(url) {
                 initialProblem = "\(url.lastPathComponent) isn't inside the folder dialkit-save is watching (\(root.path))"
             } else if let parsed = session.parsed(url) {
                 siteFile = parsed
-                if let call = Self.panelCall(in: parsed, line: request.line ?? 0),
-                   let initial = call.arguments.first(where: { $0.label?.text == "initial" })?.expression {
-                    if let initialAsCall = initial.as(FunctionCallExprSyntax.self) {
-                        initialCall = initialAsCall
-                    } else {
-                        initialProblem = "the panel's initial value comes from `\(initial.trimmedDescription)`, so DialKit can't tell where to write"
+                if let call = Self.panelCall(in: parsed, line: request.line ?? 0) {
+                    let initial = call.arguments.first(where: { $0.label?.text == "initial" })?.expression
+                    if let declared = Self.modelTypeName(of: call, initial: initial) {
+                        if !typeName.isEmpty, declared != typeName {
+                            initialProblem = "the panel at \(url.lastPathComponent):\(request.line ?? 0) uses `\(declared)`, not `\(typeName)`"
+                        }
+                        typeName = declared
                     }
+                    if let initial, initialProblem == nil {
+                        if let initialAsCall = initial.as(FunctionCallExprSyntax.self) {
+                            initialCall = initialAsCall
+                        } else {
+                            initialProblem = "the panel's initial value comes from `\(initial.trimmedDescription)`, so DialKit can't tell where to write"
+                        }
+                    }
+                } else {
+                    initialProblem = "couldn't find the DialPanelState call at \(url.lastPathComponent):\(request.line ?? 0)"
                 }
+            } else {
+                initialProblem = "couldn't read \(url.lastPathComponent)"
             }
+        } else {
+            initialProblem = "the panel didn't say where it was created"
         }
 
         for edit in edits {
@@ -128,6 +145,19 @@ public final class SourceSaver {
     static func simpleTypeName(_ name: String) -> String {
         let withoutGenerics = name.split(separator: "<").first.map(String.init) ?? name
         return withoutGenerics.split(separator: ".").last.map(String.init) ?? withoutGenerics
+    }
+
+    /// The model type a panel call names, from `DialPanelState<Model>(...)` or `initial: Model(...)`.
+    static func modelTypeName(of call: FunctionCallExprSyntax, initial: ExprSyntax?) -> String? {
+        let called = call.calledExpression.trimmedDescription
+        if let open = called.firstIndex(of: "<"), let close = called.lastIndex(of: ">"), open < close {
+            return simpleTypeName(String(called[called.index(after: open)..<close]).trimmingCharacters(in: .whitespaces))
+        }
+        guard let initialCall = initial?.as(FunctionCallExprSyntax.self) else { return nil }
+        var name = initialCall.calledExpression.trimmedDescription
+        if name.hasSuffix(".init") { name = String(name.dropLast(5)) }
+        guard let first = name.first, first.isUppercase, name != "Self" else { return nil }
+        return simpleTypeName(name)
     }
 
     /// The `DialPanelState(...)` call that starts on `line`, or the only one in the file.
