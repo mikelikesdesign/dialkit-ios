@@ -21,6 +21,10 @@ public final class DialPanelState<Model: Codable & Equatable>: ObservableObject,
     public private(set) var controls: [DialControl<Model>]
 
     private var baseValues: Model
+    /// The values your code declares, so Save changes writes only what differs.
+    private var sourceDefaults: Model
+    /// Where this panel was created in your code, recorded automatically.
+    public let sourceSite: DialSourceSite
     private var thumbnails: [UUID?: Data] = [:]
     private var missingThumbnails: Set<UUID?> = []
     private let versionStorage: DialVersionStorage<Model>?
@@ -39,17 +43,22 @@ public final class DialPanelState<Model: Codable & Equatable>: ObservableObject,
         controls: [DialControl<Model>],
         persistKey: String? = nil,
         copyValues: ((Model) throws -> Model)? = nil,
-        onAction: ((String) -> Void)? = nil
+        onAction: ((String) -> Void)? = nil,
+        sourceFile: String = #filePath,
+        sourceLine: Int = #line
     ) {
         self.init(id: id, name: name, initial: initial, controls: controls,
                   versionStorage: persistKey.map { DialVersionStorage($0) },
-                  copyValues: copyValues, onAction: onAction)
+                  copyValues: copyValues, onAction: onAction,
+                  sourceSite: DialSourceSite(file: sourceFile, line: sourceLine))
     }
 
     init(id: UUID = UUID(), name: String, initial: Model, controls: [DialControl<Model>],
          versionStorage: DialVersionStorage<Model>?, copyValues: ((Model) throws -> Model)? = nil,
-         onAction: ((String) -> Void)? = nil) {
+         onAction: ((String) -> Void)? = nil,
+         sourceSite: DialSourceSite = DialSourceSite(file: #filePath, line: #line)) {
         self.id = id
+        self.sourceSite = sourceSite
         self.versionStorage = versionStorage
         self.copyValues = copyValues
         self.name = name
@@ -60,6 +69,7 @@ public final class DialPanelState<Model: Codable & Equatable>: ObservableObject,
         }
         self.values = normalizedInitial
         self.baseValues = normalizedInitial
+        self.sourceDefaults = normalizedInitial
         self.presets = []
         self.activePresetID = nil
         self.onAction = onAction
@@ -140,6 +150,9 @@ public final class DialPanelState<Model: Codable & Equatable>: ObservableObject,
         }
         self.controls = controls
         self.baseValues = nextBase
+        if initial != nil {
+            self.sourceDefaults = normalizedFallback
+        }
         self.presets = nextPresets
         if let name {
             self.name = name
@@ -270,6 +283,28 @@ public final class DialPanelState<Model: Codable & Equatable>: ObservableObject,
 
         Apply these values as the new defaults in the DialKit configuration.
         """
+    }
+
+    /// The model's type name, which the Save changes helper looks up in your code.
+    package var modelTypeName: String {
+        String(describing: Model.self)
+    }
+
+    /// Top-level properties whose current values differ from your code.
+    package func sourceEdits() -> [DialSourceEdit] {
+        dialSourceEdits(values: values, defaults: sourceDefaults)
+    }
+
+    /// Record that the helper wrote these keys, so they no longer count as changes.
+    package func markSourceSaved(keys: Set<String>) {
+        guard !keys.isEmpty else { return }
+        let changed = Set(sourceEdits().map(\.key))
+        if changed.isSubset(of: keys) {
+            sourceDefaults = values
+        } else if let merged = dialMergingSavedKeys(keys, from: values, into: sourceDefaults) {
+            sourceDefaults = merged
+        }
+        objectWillChange.send()
     }
 
     package var nextPresetName: String {

@@ -1241,7 +1241,6 @@ private struct DialPanelControlsView: View {
     @Environment(\.dialCaptureVersion) private var captureVersion
     @State private var showsHistory = false
     @State private var showsVersionSaveError = false
-    @State private var copiedState = false
     @State private var measuredControlsContentHeight: CGFloat = 0
     @State private var focusedTextEntryID: String?
 
@@ -1418,7 +1417,7 @@ private struct DialPanelControlsView: View {
                     DialAddVersionIcon()
                         .stroke(style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
                         .frame(width: 18, height: 18)
-                    Text("Save version")
+                    Text("New version")
                         .font(.system(size: 13, weight: .medium))
                         .lineLimit(1)
                 }
@@ -1460,25 +1459,7 @@ private struct DialPanelControlsView: View {
                 .help("All versions (\(panel.versionItems.count))")
             }
 
-            Button {
-                copyTextToPasteboard(panel.copyInstructionText)
-                copiedState = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                    copiedState = false
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: copiedState ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("Copy")
-                        .font(.system(size: 13, weight: .medium))
-                }
-                .foregroundStyle(DialTheme.textLabel)
-                .frame(height: 44)
-                .padding(.horizontal, 12)
-                .background(DialRowBackground(cornerRadius: 8))
-            }
-            .buttonStyle(.plain)
+            DialCopyAndSaveButtons(panel: panel, client: DialSaveClient.shared)
         }
         .sheet(isPresented: $showsHistory) { DialVersionHistory(panel: panel) }
     }
@@ -3072,7 +3053,7 @@ private func slider(
     DialResolvedSlider(range: range, step: step, unit: unit, get: get, set: set)
 }
 
-private func copyTextToPasteboard(_ text: String) {
+func dialCopyTextToPasteboard(_ text: String) {
     #if canImport(UIKit)
     UIPasteboard.general.string = text
     #elseif canImport(AppKit)

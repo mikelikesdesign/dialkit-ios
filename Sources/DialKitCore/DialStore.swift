@@ -27,6 +27,10 @@ package final class AnyDialPanelBox: ObservableObject, Identifiable {
     private var controlsProvider: (() -> [DialResolvedControl])?
     private weak var versions: (any DialVersionPanel)?
     private var copyTextProvider: (() -> String)?
+    private var sourceEditsProvider: (() -> [DialSourceEdit])?
+    private var markSourceSavedHandler: ((Set<String>) -> Void)?
+    package private(set) var sourceSite: DialSourceSite?
+    package private(set) var modelTypeName = ""
     private var cancellable: AnyCancellable?
 
     package init(id: UUID) {
@@ -41,6 +45,8 @@ package final class AnyDialPanelBox: ObservableObject, Identifiable {
     package var baseVersionName: String { versions?.baseVersionName ?? "V1" }
     package var versionSaveError: DialVersionSaveError? { versions?.versionSaveError }
     package var copyInstructionText: String { copyTextProvider?() ?? "" }
+    package var sourceEdits: [DialSourceEdit] { sourceEditsProvider?() ?? [] }
+    package func markSourceSaved(keys: Set<String>) { markSourceSavedHandler?(keys) }
 
     package func accordionExpanded(for id: String, default defaultValue: Bool) -> Bool {
         if let stored = accordionExpandedStates[id] {
@@ -90,6 +96,10 @@ package final class AnyDialPanelBox: ObservableObject, Identifiable {
         controlsProvider = { [weak state] in state?.resolvedControls() ?? [] }
         versions = state
         copyTextProvider = { [weak state] in state?.copyInstructionText() ?? "" }
+        sourceEditsProvider = { [weak state] in state?.sourceEdits() ?? [] }
+        markSourceSavedHandler = { [weak state] keys in state?.markSourceSaved(keys: keys) }
+        sourceSite = state.sourceSite
+        modelTypeName = state.modelTypeName
         cancellable = state.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }

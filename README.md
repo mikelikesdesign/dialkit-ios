@@ -632,9 +632,9 @@ Drawer mode uses one shared drawer. If multiple panels are active, DialKit shows
 
 ## Iterations viewer
 
-Tap **Save version** (the plus icon) to fork the current values and start editing the new version. As soon as the drawer has two versions, a horizontal row of thumbnails appears beneath the toolbar. Tap a thumbnail to switch and keep tuning. Swipe sideways to reach more versions.
+Tap **New version** (the plus icon) to fork the current values and start editing the new version. As soon as the drawer has two versions, a horizontal row of thumbnails appears beneath the toolbar. Tap a thumbnail to switch and keep tuning. Swipe sideways to reach more versions.
 
-With only the base version, the toolbar shows **Save version** and **Copy**. Once there are two or more versions, a separate grid button appears in both drawer and inline mode. Tap it to open the full gallery. The iPhone sheet opens partway so you can still see the running app. Drag up for more room, or tap a thumbnail to load it and return to the editor. Closing or swiping down leaves the selection alone.
+With only the base version, the toolbar shows **New version** and **Copy**. Once there are two or more versions, a separate grid button appears in both drawer and inline mode. Tap it to open the full gallery. The iPhone sheet opens partway so you can still see the running app. Drag up for more room, or tap a thumbnail to load it and return to the editor. Closing or swiping down leaves the selection alone.
 
 **V1** is the editable base. New saves default to **V2**, **V3**, and so on. Older saved names like **Version 3** count toward the next number. Changes belong to the selected version. Use a card’s **…** menu or long-press to rename it or delete a saved version. The base can be renamed but cannot be deleted; deleting the selected version restores the base. **Copy** still copies the active values and the instruction to apply them as defaults.
 
@@ -658,6 +658,61 @@ let dial = DialPanelState(
     persistKey: "card-study"
 )
 ```
+
+## Save changes (optional)
+
+**Save changes** writes the values you tuned straight into your Swift code, so you don't need to copy a prompt into an AI agent. Your next build starts with the new values.
+
+An app can't edit files on your Mac by itself, so saving uses a small helper, `dialkit-save`, that runs on your Mac while you work. Without it, the panel shows **Copy** as before. Save changes exists only in Debug builds.
+
+### Start the helper
+
+From your app's project folder, run the helper from your DialKit checkout:
+
+```bash
+swift run --package-path /path/to/dialkit-ios/Tools/DialKitSave dialkit-save
+```
+
+Or build it once and put it on your `PATH`:
+
+```bash
+cd /path/to/dialkit-ios/Tools/DialKitSave
+swift build -c release
+cp .build/release/dialkit-save /usr/local/bin/
+```
+
+Then run `dialkit-save` from your project folder (or pass `--root <folder>`). It prints:
+
+```text
+[dialkit] Save changes is on: writing to /Users/you/MyApp
+[dialkit] Phone pairing code: 482913 (asked once per phone)
+```
+
+While it runs, the panel toolbar shows **Save** next to an icon-only **Copy** button. Press Save and the helper prints a line such as `[dialkit] saved 2 values from "Card" to Sources/CardModel.swift`. Stop it with Control-C.
+
+### Saving from a phone
+
+The Simulator works with no setup. To save from an iPhone on the same Wi-Fi as your Mac, add these two keys to your app's Info.plist:
+
+```xml
+<key>NSBonjourServices</key>
+<array>
+    <string>_dialkit-save._tcp</string>
+</array>
+<key>NSLocalNetworkUsageDescription</key>
+<string>DialKit finds dialkit-save on your Mac to save tuned values into your code.</string>
+```
+
+The first time you press Save, iOS asks to allow local network access, and DialKit asks for the pairing code the helper printed. Both happen once. Run `dialkit-save --no-lan` to accept the Simulator only.
+
+### What gets written
+
+DialKit remembers the file and line where each `DialPanelState` is created. For each value that differs from your code, the helper updates, in order:
+
+1. a labeled argument in the panel's `initial:` value, such as `initial: CardModel(cornerRadius: 12)`;
+2. otherwise the property's default in the model, such as `var cornerRadius = 24.0`.
+
+It replaces number, Bool and string literals, and `DialSpring` and `DialTransition` values, and leaves the rest of the file untouched. Nested model structs work the same way. Anything else, such as a value computed in code or a property without a default, is skipped: the button reads **Saved 3 of 4** and lists what it skipped, and **Copy** still has every value.
 
 ## Actions
 
@@ -784,5 +839,6 @@ When you reconfigure a panel:
 - Mobile drawer presentation plus inline presentation
 - Content-sized iPhone drawer with medium/tall drag states and shared multi-panel picker
 - Iterations viewer with an editable base, preview gallery, and optional persistence
+- Optional Save changes that writes tuned values into your Swift code
 - Built-in copy action, color picker, tap-to-edit sliders, drag guide marks, and slider step haptics
 - Nested groups, spring controls, transition controls, actions, text, toggle, color, select, and slider controls
