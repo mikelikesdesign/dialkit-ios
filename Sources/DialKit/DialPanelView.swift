@@ -1964,11 +1964,23 @@ private struct DraggableFABOverlay: UIViewRepresentable {
                 topMargin: topMargin,
                 bottomMargin: bottomMargin
             )
-            // Until someone drags the button, place it from the current size every time. The
-            // first layout can run before the container has its final size; reusing that
-            // first spot left the button stranded toward the middle on some iPhones.
+            let sizeChanged = lastContainerSize != effectiveContainerSize
+            // Until someone drags the button, place it at its default spot whenever the
+            // container's size changes. The first layout can run before the container has its
+            // final size; reusing that first spot left the button stranded toward the middle on
+            // some iPhones. Safe-area changes alone (e.g. while the drawer opens) don't move it.
+            let base: CGPoint
+            if userMoved, let currentCenter {
+                base = currentCenter
+            } else if let saved = position.wrappedValue {
+                base = saved
+            } else if sizeChanged || currentCenter == nil {
+                base = defaultCenter
+            } else {
+                base = currentCenter ?? defaultCenter
+            }
             let targetCenter = dialClampedFABCenter(
-                (userMoved ? currentCenter : nil) ?? position.wrappedValue ?? defaultCenter,
+                base,
                 in: effectiveContainerSize,
                 safeAreaInsets: safeAreaInsets,
                 diameter: diameter,
@@ -1976,8 +1988,6 @@ private struct DraggableFABOverlay: UIViewRepresentable {
                 topMargin: topMargin,
                 bottomMargin: bottomMargin
             )
-            let sizeChanged = lastContainerSize != effectiveContainerSize
-
             if fabView.center == .zero || sizeChanged || (!isPanning && distance(from: fabView.center, to: targetCenter) > 0.5) {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
