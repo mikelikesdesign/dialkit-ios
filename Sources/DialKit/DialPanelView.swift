@@ -7,7 +7,7 @@ import UIKit
 import AppKit
 #endif
 
-private enum DialTheme {
+enum DialTheme {
     static let panelBackground = dialColor(from: "#212121") ?? Color(.sRGB, white: 0.13, opacity: 1)
     static let border = Color.white.opacity(0.10)
     static let borderSoft = Color.white.opacity(0.06)
@@ -1707,7 +1707,7 @@ private struct DialAddVersionIcon: Shape {
     }
 }
 
-private struct DialRowBackground: View {
+struct DialRowBackground: View {
     var cornerRadius: CGFloat = 8
 
     var body: some View {

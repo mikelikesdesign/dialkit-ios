@@ -86,7 +86,9 @@ struct DialCopyAndSaveButtons: View {
     private var hasChanges: Bool { !panel.sourceEdits.isEmpty }
 
     private var saveButton: some View {
-        Button(action: save) {
+        Button {
+            save()
+        } label: {
             HStack(spacing: 6) {
                 Image(systemName: saveIcon)
                     .font(.system(size: 13, weight: .semibold))
