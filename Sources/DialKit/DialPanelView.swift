@@ -1904,7 +1904,8 @@ private struct DraggableFABOverlay: UIViewRepresentable {
         var initialPosition: DialPosition
         private var panStartCenter: CGPoint = .zero
         private var currentCenter: CGPoint?
-        private var lastContainerSize: CGSize = .zero
+        private var restSize: CGSize = .zero
+        private var restInsets: UIEdgeInsets = .zero
         private var isPanning = false
         /// Set once someone drags the button; until then it always sits at its default spot.
         private var userMoved = false
@@ -1952,49 +1953,54 @@ private struct DraggableFABOverlay: UIViewRepresentable {
             guard let fabView else { return }
             fabView.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
             fabView.layer.shadowPath = UIBezierPath(ovalIn: fabView.bounds).cgPath
-            let effectiveContainerSize = resolvedContainerSize()
-            containerSize = effectiveContainerSize
+            let liveSize = resolvedContainerSize()
+            containerSize = liveSize
 
-            let defaultCenter = dialDefaultFABCenter(
-                for: initialPosition,
-                in: effectiveContainerSize,
-                safeAreaInsets: safeAreaInsets,
-                diameter: diameter,
-                horizontalMargin: horizontalMargin,
-                topMargin: topMargin,
-                bottomMargin: bottomMargin
-            )
-            let sizeChanged = lastContainerSize != effectiveContainerSize
-            // Once the button is placed, keep it where it is unless the container's size
-            // changes. Safe-area changes alone (e.g. while the drawer opens) must not move it.
-            // On a size change, go back to the remembered spot or the default one. The first
-            // layout can run before the container has its final size.
+            // Lay the button out against the roomiest container seen at this width. Opening the
+            // drawer briefly shrinks the usable area (a larger bottom inset or a shorter
+            // container); following that would push the button up and leave it there.
+            let sizeChanged = restSize.width != liveSize.width
+            if sizeChanged
+                || liveSize.height - safeAreaInsets.bottom > restSize.height - restInsets.bottom {
+                let top = sizeChanged ? safeAreaInsets.top : min(restInsets.top, safeAreaInsets.top)
+                restSize = liveSize
+                restInsets = safeAreaInsets
+                restInsets.top = top
+            }
+
             let base: CGPoint
-            if let currentCenter, userMoved || !sizeChanged {
+            if userMoved, let currentCenter {
                 base = currentCenter
             } else if let saved = position.wrappedValue {
-                base = snappedToSide(saved, in: effectiveContainerSize)
+                base = snappedToSide(saved, in: restSize)
             } else {
-                base = defaultCenter
+                base = dialDefaultFABCenter(
+                    for: initialPosition,
+                    in: restSize,
+                    safeAreaInsets: restInsets,
+                    diameter: diameter,
+                    horizontalMargin: horizontalMargin,
+                    topMargin: topMargin,
+                    bottomMargin: bottomMargin
+                )
             }
             let targetCenter = dialClampedFABCenter(
                 base,
-                in: effectiveContainerSize,
-                safeAreaInsets: safeAreaInsets,
+                in: restSize,
+                safeAreaInsets: restInsets,
                 diameter: diameter,
                 horizontalMargin: horizontalMargin,
                 topMargin: topMargin,
                 bottomMargin: bottomMargin
             )
-            if fabView.center == .zero || sizeChanged || (!isPanning && distance(from: fabView.center, to: targetCenter) > 0.5) {
+            if !isPanning && distance(from: fabView.center, to: targetCenter) > 0.5 {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 fabView.center = targetCenter
                 CATransaction.commit()
             }
 
-            currentCenter = targetCenter
-            lastContainerSize = effectiveContainerSize
+            if !isPanning { currentCenter = targetCenter }
         }
 
         @objc private func handleTap() {
@@ -2005,8 +2011,7 @@ private struct DraggableFABOverlay: UIViewRepresentable {
             guard let fabView, let containerView else { return }
 
             let translation = recognizer.translation(in: containerView)
-            let effectiveContainerSize = resolvedContainerSize(using: containerView)
-            containerSize = effectiveContainerSize
+            let effectiveContainerSize = restSize == .zero ? resolvedContainerSize(using: containerView) : restSize
 
             switch recognizer.state {
             case .began:
@@ -2020,7 +2025,7 @@ private struct DraggableFABOverlay: UIViewRepresentable {
                 let nextCenter = dialClampedFABCenter(
                     CGPoint(x: panStartCenter.x + translation.x, y: panStartCenter.y + translation.y),
                     in: effectiveContainerSize,
-                    safeAreaInsets: safeAreaInsets,
+                    safeAreaInsets: restInsets,
                     diameter: diameter,
                     horizontalMargin: horizontalMargin,
                     topMargin: topMargin,
@@ -2059,7 +2064,7 @@ private struct DraggableFABOverlay: UIViewRepresentable {
             return dialClampedFABCenter(
                 CGPoint(x: x, y: point.y),
                 in: size,
-                safeAreaInsets: safeAreaInsets,
+                safeAreaInsets: restInsets,
                 diameter: diameter,
                 horizontalMargin: horizontalMargin,
                 topMargin: topMargin,
