@@ -115,7 +115,7 @@ struct DialCopyAndSaveButtons: View {
     private var saveIcon: some View {
         switch save {
         case .idle, .saving:
-            DialSaveIcon(saving: save == .saving)
+            DialSaveIcon()
         case .saved, .partial:
             Image(systemName: "checkmark").font(.system(size: 13, weight: .bold))
         case .failed:
@@ -341,25 +341,15 @@ private struct DialActionPressStyle: ButtonStyle {
 }
 
 /// Web's Save changes icon: a page with a folded corner and a down arrow
-/// (icons.ts ICON_APPLY_SOURCE), on the library's 24-point grid.
+/// (icons.ts ICON_APPLY_SOURCE), on the library's 24-point grid. It stays still
+/// while saving; the label says "Saving…".
 private struct DialSaveIcon: View {
-    let saving: Bool
-    @State private var pulse = false
-
     var body: some View {
         ZStack {
             DialSavePage()
                 .stroke(style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
             DialSaveArrow()
                 .stroke(style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                .opacity(saving && pulse ? 0.3 : 1)
-        }
-        .onChange(of: saving, initial: true) { _, isSaving in
-            if isSaving {
-                withAnimation(.easeInOut(duration: 0.65).repeatForever(autoreverses: true)) { pulse = true }
-            } else {
-                withAnimation(.easeOut(duration: 0.15)) { pulse = false }
-            }
         }
     }
 }
