@@ -338,10 +338,12 @@ final class DialKitTests: XCTestCase {
         XCTAssertEqual(dialResolvedDrawerWidth(containerWidth: 12), 0)
     }
 
-    func testDrawerKeepsLastControlAboveBottomSafeArea() {
+    func testDrawerBottomPaddingClearsCornersAndAccountsForKeyboardLift() {
         XCTAssertEqual(dialDrawerBottomPadding(safeAreaBottom: 0, keyboardOverlap: 0), 12)
-        XCTAssertEqual(dialDrawerBottomPadding(safeAreaBottom: 34, keyboardOverlap: 0), 46)
-        XCTAssertEqual(dialDrawerBottomPadding(safeAreaBottom: 34, keyboardOverlap: 10), 36)
+        XCTAssertEqual(dialDrawerBottomPadding(safeAreaBottom: 20, keyboardOverlap: 0), 20)
+        XCTAssertEqual(dialDrawerBottomPadding(safeAreaBottom: 34, keyboardOverlap: 0), 24)
+        XCTAssertEqual(dialDrawerBottomPadding(safeAreaBottom: 34, keyboardOverlap: 10), 14)
+        XCTAssertEqual(dialDrawerBottomPadding(safeAreaBottom: 34, keyboardOverlap: 30), 12)
         XCTAssertEqual(dialDrawerBottomPadding(safeAreaBottom: 34, keyboardOverlap: 216), 12)
     }
 

@@ -249,9 +249,10 @@ package func dialResolvedKeyboardAvoidanceInset(keyboardOverlap: CGFloat) -> CGF
 }
 
 package func dialDrawerBottomPadding(safeAreaBottom: CGFloat, keyboardOverlap: CGFloat) -> CGFloat {
-    // The drawer extends to the screen edge, but the keyboard can lift it above the safe area.
+    // The rows are inset horizontally, so 24pt clears the rounded corners on iPhone.
+    let cornerClearance = min(safeAreaBottom, 24)
     let lift = dialResolvedKeyboardAvoidanceInset(keyboardOverlap: keyboardOverlap)
-    return dialDrawerContentInset + max(safeAreaBottom - lift, 0)
+    return max(dialDrawerContentInset, cornerClearance - lift)
 }
 
 package func dialResolvedDrawerAvailableHeight(containerHeight: CGFloat, keyboardOverlap: CGFloat) -> CGFloat {
