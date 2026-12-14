@@ -248,6 +248,12 @@ package func dialResolvedKeyboardAvoidanceInset(keyboardOverlap: CGFloat) -> CGF
     max(keyboardOverlap, 0)
 }
 
+package func dialDrawerBottomPadding(safeAreaBottom: CGFloat, keyboardOverlap: CGFloat) -> CGFloat {
+    // The drawer extends to the screen edge, but the keyboard can lift it above the safe area.
+    let lift = dialResolvedKeyboardAvoidanceInset(keyboardOverlap: keyboardOverlap)
+    return dialDrawerContentInset + max(safeAreaBottom - lift, 0)
+}
+
 package func dialResolvedDrawerAvailableHeight(containerHeight: CGFloat, keyboardOverlap: CGFloat) -> CGFloat {
     max(containerHeight - dialResolvedKeyboardAvoidanceInset(keyboardOverlap: keyboardOverlap), 0)
 }
@@ -819,6 +825,7 @@ struct DialDrawerHost: View {
                             selectedPanelID: $selectedPanelID,
                             presentation: activeDrawerPresentation,
                             containerSize: proxy.size,
+                            safeAreaBottom: proxy.safeAreaInsets.bottom,
                             onDrag: handleDrawerDrag,
                             onFocusedTextEntryChanged: { focusedTextEntryID in
                                 if dialShouldPromoteDrawerForFocusedTextEntry(
@@ -1118,6 +1125,7 @@ private struct DialDrawerPanel: View {
     @Binding var selectedPanelID: UUID?
     let presentation: DialDrawerPresentation
     let containerSize: CGSize
+    let safeAreaBottom: CGFloat
     let onDrag: (CGFloat) -> Void
     let onFocusedTextEntryChanged: (String?) -> Void
     let onDrawerTextEntryActivityChanged: (Bool) -> Void
@@ -1187,7 +1195,10 @@ private struct DialDrawerPanel: View {
             DialPanelControlsView(
                 panel: panel,
                 toolbarBottomPadding: dialDrawerToolbarBottomPadding,
-                contentBottomPadding: dialDrawerContentInset,
+                contentBottomPadding: dialDrawerBottomPadding(
+                    safeAreaBottom: safeAreaBottom,
+                    keyboardOverlap: keyboardOverlap
+                ),
                 maxControlsHeight: controlsHeightCap - pinnedHeight,
                 versionStripHeight: stripHeight,
                 pinsVersionStrip: pinsStrip,

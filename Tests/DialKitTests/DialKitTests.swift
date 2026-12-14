@@ -338,6 +338,13 @@ final class DialKitTests: XCTestCase {
         XCTAssertEqual(dialResolvedDrawerWidth(containerWidth: 12), 0)
     }
 
+    func testDrawerKeepsLastControlAboveBottomSafeArea() {
+        XCTAssertEqual(dialDrawerBottomPadding(safeAreaBottom: 0, keyboardOverlap: 0), 12)
+        XCTAssertEqual(dialDrawerBottomPadding(safeAreaBottom: 34, keyboardOverlap: 0), 46)
+        XCTAssertEqual(dialDrawerBottomPadding(safeAreaBottom: 34, keyboardOverlap: 10), 36)
+        XCTAssertEqual(dialDrawerBottomPadding(safeAreaBottom: 34, keyboardOverlap: 216), 12)
+    }
+
     func testKeyboardInsetAndAvailableDrawerHeightClampAtZero() {
         XCTAssertEqual(dialResolvedKeyboardAvoidanceInset(keyboardOverlap: 180), 180)
         XCTAssertEqual(dialResolvedKeyboardAvoidanceInset(keyboardOverlap: -20), 0)
