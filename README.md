@@ -4,18 +4,11 @@ Tune your SwiftUI app's values live, on device. DialKit adds a drawer of sliders
 
 ## Try it
 
-Open your iOS project in your coding agent and paste:
+Open your iOS project in your coding agent and paste this, filling in the part in brackets:
 
 ```text
-Add DialKit (https://github.com/mikelikesdesign/dialkit-ios) to this app as a Swift
-package, tracking the main branch, and follow its README.
-
-Pick one SwiftUI screen with visual values worth tuning, like sizes, corner radii,
-spacing, colors, opacity, and spring animations. Move those values into a Codable,
-Equatable model struct whose property defaults are the current values. Create a
-DialPanelState for it with matching controls (sliders with sensible ranges, colors as
-hex strings, DialSpring for animations), bind the view to dial.values, and add a single
-DialRoot overlay at the top of the screen. Then build and run it so I can try the drawer.
+Connect DialKit iOS (https://github.com/mikelikesdesign/dialkit-ios) to my Xcode project
+so I can tune [the screen and values you want to tweak] live.
 ```
 
 When you like what you've tuned, ask it to set up [Save changes](#save-changes-optional) too, or tap **Copy prompt** in the drawer and paste the values back into your agent.
