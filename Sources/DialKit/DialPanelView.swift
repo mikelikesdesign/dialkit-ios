@@ -1513,9 +1513,9 @@ private struct DialPanelControlsView: View {
                 .frame(height: 44)
                 .padding(.horizontal, 12)
                 .background(DialRowBackground(cornerRadius: 8))
-                .transaction { transaction in
-                    // Saving reveals the preview row while the button is released.
-                    // Keep the release animation from interpolating its new frame.
+                .transaction(value: panel.presets.isEmpty) { transaction in
+                    // Suppress the resize when the preview strip appears or disappears.
+                    // During drawer presentation the button must move with the other rows.
                     transaction.animation = nil
                     transaction.disablesAnimations = true
                 }
