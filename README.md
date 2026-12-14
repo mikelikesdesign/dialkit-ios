@@ -2,7 +2,7 @@
 
 Tune your SwiftUI app's values live, on device. DialKit adds a drawer of sliders, toggles, color pickers, and spring editors to any screen, so you can dial in sizes, colors, and animations while the app runs, compare versions side by side, and write the results straight back into your Swift code.
 
-## Try it
+## Try it with your coding agent
 
 Open your iOS project in your coding agent and paste this, filling in the part in brackets:
 
