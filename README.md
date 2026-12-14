@@ -1,6 +1,24 @@
-# DialKit
+# DialKit for iOS
 
-DialKit is a SwiftUI package for editing and previewing interface updates live.
+Tune your SwiftUI app's values live, on device. DialKit adds a drawer of sliders, toggles, color pickers, and spring editors to any screen, so you can dial in sizes, colors, and animations while the app runs, compare versions side by side, and write the results straight back into your Swift code.
+
+## Try it with Claude Code
+
+Open your iOS project in [Claude Code](https://claude.com/claude-code) and paste:
+
+```text
+Add DialKit (https://github.com/mikelikesdesign/dialkit-ios) to this app as a Swift
+package, tracking the main branch, and follow its README.
+
+Pick one SwiftUI screen with visual values worth tuning, like sizes, corner radii,
+spacing, colors, opacity, and spring animations. Move those values into a Codable,
+Equatable model struct whose property defaults are the current values. Create a
+DialPanelState for it with matching controls (sliders with sensible ranges, colors as
+hex strings, DialSpring for animations), bind the view to dial.values, and add a single
+DialRoot overlay at the top of the screen. Then build and run it so I can try the drawer.
+```
+
+When you like what you've tuned, ask it to set up [Save changes](#save-changes-optional) too, or tap **Copy prompt** in the drawer and paste the values back into Claude Code.
 
 ![DialKit demo](media/dialkit.gif)
 
@@ -8,280 +26,63 @@ DialKit is a SwiftUI package for editing and previewing interface updates live.
 
 This Swift package is based on the original [DialKit repository](https://github.com/joshpuckett/dialkit) by [Josh Puckett](https://github.com/joshpuckett).
 
+## What you get
+
+- Config-driven controls keyed by writable key paths into your model
+- Shared global store for multiple panels
+- Optional draggable FAB with persisted position per `storageID`
+- Mobile drawer presentation plus inline presentation
+- Content-sized iPhone drawer with medium/tall drag states and shared multi-panel picker
+- Iterations viewer with an editable base, preview gallery, and optional persistence
+- Optional Save changes that writes tuned values into your Swift code
+- Built-in copy action, color picker, tap-to-edit sliders, drag guide marks, and slider step haptics
+- Nested groups, spring controls, transition controls, actions, text, toggle, color, select, and slider controls
+
 ## Requirements
 
-- iOS 17 and later
-- macOS 14 and later for local package builds and `swift test`
-- SwiftUI
+- iOS 17 or later
+- Xcode 15.3 or later (Swift 5.10)
 - A model type that conforms to `Codable` and `Equatable`
+- macOS 14 or later to build the package or run `swift test` on a Mac
+- For [Save changes](#save-changes-optional): the Mac you build on, and, to save from an iPhone, a phone on the same local network
+
+The drawer is designed for iPhone first. The package also builds for macOS so it can be developed and tested on a Mac, and a dedicated iPad presentation isn't available yet.
 
 ## Installation
 
-Add this repository as a Swift Package dependency in Xcode, then import `DialKit` in your app.
+### Xcode
+
+1. Choose **File > Add Package Dependencies…**
+2. Paste `https://github.com/mikelikesdesign/dialkit-ios`
+3. Set **Dependency Rule** to **Branch** `main` and add the **DialKit** library to your app target.
+
+The latest tag, `v0.3`, predates the iterations viewer and Save changes, so track `main` to get everything in this README.
+
+### Package.swift
 
 ```swift
-import DialKit
-```
-
-### Using DialKit from UIKit
-
-DialKit's UI is built with SwiftUI, but UIKit apps can still use it by embedding `DialRoot` in a small `UIHostingController` bridge.
-
-A UIKit integration detail:
-
-If you pin a full-screen `UIHostingController` over an interaction-heavy UIKit screen, the overlay can intercept touches even when the drawer is visually closed. For UIKit, there are two recommended patterns depending on the kind of screen you are building.
-
-#### Option 1: Host-Controlled Drawer (Recommended for interaction-heavy screens)
-
-Use the binding-driven initializer, disable the built-in FAB, and open the drawer from your own UIKit button or gesture. This is the safest option for drawing, scrubbing, camera gestures, games, or any custom touch surface.
-
-```swift
-import Combine
-import DialKit
-import SwiftUI
-import UIKit
-
-struct CardModel: Codable, Equatable {
-    var title = "Card"
-    var cornerRadius = 24.0
-    var isEnabled = true
-}
-
-@MainActor
-final class DialPresentationBridge: ObservableObject {
-    @Published var isPresented = false
-}
-
-private struct DialDrawerOverlay: View {
-    @ObservedObject var presentation: DialPresentationBridge
-
-    var body: some View {
-        DialRoot(
-            position: .bottomRight,
-            storageID: "card-preview",
-            showsFAB: false,
-            isPresented: $presentation.isPresented
-        )
-    }
-}
-
-final class CardViewController: UIViewController {
-    private let presentationBridge = DialPresentationBridge()
-    private var cancellables: Set<AnyCancellable> = []
-
-    private let dial = DialPanelState(
-        name: "Card",
-        initial: CardModel(),
-        controls: [
-            .text("title", keyPath: \.title),
-            .slider("cornerRadius", keyPath: \.cornerRadius, range: 0.0...48.0, step: 1.0),
-            .toggle("isEnabled", keyPath: \.isEnabled)
+dependencies: [
+    .package(url: "https://github.com/mikelikesdesign/dialkit-ios.git", branch: "main")
+],
+targets: [
+    .target(
+        name: "MyApp",
+        dependencies: [
+            .product(name: "DialKit", package: "dialkit-ios")
         ]
     )
-
-    private lazy var dialHost = UIHostingController(
-        rootView: DialDrawerOverlay(presentation: presentationBridge)
-    )
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-
-        addChild(dialHost)
-        dialHost.view.frame = view.bounds
-        dialHost.view.backgroundColor = .clear
-        dialHost.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(dialHost.view)
-        dialHost.didMove(toParent: self)
-
-        dial.$values
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] values in
-                self?.apply(values)
-            }
-            .store(in: &cancellables)
-    }
-
-    @objc
-    private func openDial() {
-        presentationBridge.isPresented = true
-    }
-
-    private func apply(_ values: CardModel) {
-        // Update your UIKit view hierarchy from dial.values.
-    }
-}
+]
 ```
 
-#### Option 2: Built-in FAB (Use a passthrough container)
-
-If you want DialKit's built-in FAB in a UIKit app, keep `DialRoot` mounted but place the hosting view inside a passthrough container.
-
-When the drawer is closed, the container should let non-interactive overlay space fall through to UIKit.
-When the drawer is open, the container should stop passing touches through so backdrop tap-to-dismiss and drag-to-dismiss still work.
+Then import it where you need it:
 
 ```swift
-import Combine
 import DialKit
-import SwiftUI
-import UIKit
-
-struct CardModel: Codable, Equatable {
-    var title = "Card"
-    var cornerRadius = 24.0
-    var isEnabled = true
-}
-
-@MainActor
-final class DialPresentationBridge: ObservableObject {
-    @Published var isPresented = false
-}
-
-private struct DialFABOverlay: View {
-    @ObservedObject var presentation: DialPresentationBridge
-
-    var body: some View {
-        DialRoot(
-            position: .bottomRight,
-            storageID: "card-preview",
-            showsFAB: true,
-            isPresented: $presentation.isPresented
-        )
-    }
-}
-
-final class PassthroughHostingContainerView: UIView {
-    weak var hostedView: UIView?
-    var allowsPassthrough = true
-
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard allowsPassthrough else {
-            return super.hitTest(point, with: event)
-        }
-
-        guard
-            let hostedView,
-            !isHidden,
-            alpha > 0.01,
-            isUserInteractionEnabled
-        else {
-            return nil
-        }
-
-        let hostedPoint = convert(point, to: hostedView)
-        return interactiveHit(in: hostedView, at: hostedPoint, with: event)
-    }
-
-    private func interactiveHit(in view: UIView, at point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard
-            !view.isHidden,
-            view.alpha > 0.01,
-            view.isUserInteractionEnabled,
-            view.point(inside: point, with: event)
-        else {
-            return nil
-        }
-
-        for subview in view.subviews.reversed() {
-            let subviewPoint = view.convert(point, to: subview)
-            if let hitView = interactiveHit(in: subview, at: subviewPoint, with: event) {
-                return hitView
-            }
-        }
-
-        guard view !== hostedView else {
-            return nil
-        }
-
-        if view is UIControl || view is UIScrollView {
-            return view
-        }
-
-        return !(view.gestureRecognizers?.isEmpty ?? true) ? view : nil
-    }
-}
-
-final class CardViewController: UIViewController {
-    private let presentationBridge = DialPresentationBridge()
-    private let dialContainerView = PassthroughHostingContainerView()
-    private var cancellables: Set<AnyCancellable> = []
-
-    private let dial = DialPanelState(
-        name: "Card",
-        initial: CardModel(),
-        controls: [
-            .text("title", keyPath: \.title),
-            .slider("cornerRadius", keyPath: \.cornerRadius, range: 0.0...48.0, step: 1.0),
-            .toggle("isEnabled", keyPath: \.isEnabled)
-        ]
-    )
-
-    private lazy var dialHost = UIHostingController(
-        rootView: DialFABOverlay(presentation: presentationBridge)
-    )
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-
-        presentationBridge.$isPresented
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] isPresented in
-                self?.dialContainerView.allowsPassthrough = !isPresented
-            }
-            .store(in: &cancellables)
-
-        dialContainerView.translatesAutoresizingMaskIntoConstraints = false
-        dialContainerView.backgroundColor = .clear
-        view.addSubview(dialContainerView)
-
-        NSLayoutConstraint.activate([
-            dialContainerView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            dialContainerView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            dialContainerView.topAnchor.constraint(equalTo: view.topAnchor),
-            dialContainerView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
-        ])
-
-        addChild(dialHost)
-        dialHost.view.translatesAutoresizingMaskIntoConstraints = false
-        dialHost.view.backgroundColor = .clear
-        dialContainerView.hostedView = dialHost.view
-        dialContainerView.addSubview(dialHost.view)
-
-        NSLayoutConstraint.activate([
-            dialHost.view.leadingAnchor.constraint(equalTo: dialContainerView.leadingAnchor),
-            dialHost.view.trailingAnchor.constraint(equalTo: dialContainerView.trailingAnchor),
-            dialHost.view.topAnchor.constraint(equalTo: dialContainerView.topAnchor),
-            dialHost.view.bottomAnchor.constraint(equalTo: dialContainerView.bottomAnchor)
-        ])
-
-        dialHost.didMove(toParent: self)
-    }
-}
 ```
-
-#### Important Notes
-
-- Add the hosting controller high enough in your UIKit hierarchy for the drawer or FAB overlay to sit above your content.
-- `dial.values` remains the source of truth for your tuned values.
-- Keep `DialPanelState` alive for as long as you want the panel to exist.
-- If UIKit needs to drive `isPresented`, prefer an `ObservableObject` bridge over a plain stored `Bool`, so SwiftUI sees external state changes reliably.
-- If you mount and unmount the SwiftUI host from UIKit and observe stale drawer state across repeated open/close cycles, recreating the `UIHostingController` per presentation is safer than reusing one that has already driven the drawer lifecycle.
-
-## Core Concepts
-
-DialKit has three main pieces:
-
-- `DialPanelState<Model>`: owns the editable values for one panel
-- `DialControl<Model>`: describes the controls that should be shown for that model
-- `DialRoot`: renders every registered panel from the shared global store
-
-The typical flow is:
-
-1. Define a `Model` that contains the values you want to tune.
-2. Create a `DialPanelState<Model>` with an initial value and a list of controls.
-3. Bind your UI directly to `dial.values`.
-4. Add a single `DialRoot` near the top of your screen hierarchy.
 
 ## Quick Start
+
+A complete SwiftUI screen with a tunable card. Run it, tap the floating button, and drag the sliders:
 
 ```swift
 import DialKit
@@ -349,6 +150,23 @@ A few important details:
 - You only need one `DialRoot` to render every active panel.
 - In drawer mode, `DialRoot` shows a draggable FAB by default and opens a mobile bottom drawer when tapped.
 - If you do not want the FAB on screen, use the binding-driven drawer initializer and open DialKit from your own control or gesture.
+
+
+## Core Concepts
+
+DialKit has three main pieces:
+
+- `DialPanelState<Model>`: owns the editable values for one panel
+- `DialControl<Model>`: describes the controls that should be shown for that model
+- `DialRoot`: renders every registered panel from the shared global store
+
+The typical flow is:
+
+1. Define a `Model` that contains the values you want to tune.
+2. Create a `DialPanelState<Model>` with an initial value and a list of controls.
+3. Bind your UI directly to `dial.values`.
+4. Add a single `DialRoot` near the top of your screen hierarchy.
+
 
 ## Public API Overview
 
@@ -838,6 +656,248 @@ When you reconfigure a panel:
 - invalid values are clamped or reset to fallback values
 - existing presets are normalized to the new control schema
 
+## Using DialKit from UIKit
+
+DialKit's UI is built with SwiftUI, but UIKit apps can still use it by embedding `DialRoot` in a small `UIHostingController` bridge.
+
+If you pin a full-screen `UIHostingController` over an interaction-heavy UIKit screen, the overlay can intercept touches even when the drawer is visually closed. For UIKit, there are two recommended patterns depending on the kind of screen you are building.
+
+### Option 1: Host-Controlled Drawer (Recommended for interaction-heavy screens)
+
+Use the binding-driven initializer, disable the built-in FAB, and open the drawer from your own UIKit button or gesture. This is the safest option for drawing, scrubbing, camera gestures, games, or any custom touch surface.
+
+```swift
+import Combine
+import DialKit
+import SwiftUI
+import UIKit
+
+struct CardModel: Codable, Equatable {
+    var title = "Card"
+    var cornerRadius = 24.0
+    var isEnabled = true
+}
+
+@MainActor
+final class DialPresentationBridge: ObservableObject {
+    @Published var isPresented = false
+}
+
+private struct DialDrawerOverlay: View {
+    @ObservedObject var presentation: DialPresentationBridge
+
+    var body: some View {
+        DialRoot(
+            position: .bottomRight,
+            storageID: "card-preview",
+            showsFAB: false,
+            isPresented: $presentation.isPresented
+        )
+    }
+}
+
+final class CardViewController: UIViewController {
+    private let presentationBridge = DialPresentationBridge()
+    private var cancellables: Set<AnyCancellable> = []
+
+    private let dial = DialPanelState(
+        name: "Card",
+        initial: CardModel(),
+        controls: [
+            .text("title", keyPath: \.title),
+            .slider("cornerRadius", keyPath: \.cornerRadius, range: 0.0...48.0, step: 1.0),
+            .toggle("isEnabled", keyPath: \.isEnabled)
+        ]
+    )
+
+    private lazy var dialHost = UIHostingController(
+        rootView: DialDrawerOverlay(presentation: presentationBridge)
+    )
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+
+        addChild(dialHost)
+        dialHost.view.frame = view.bounds
+        dialHost.view.backgroundColor = .clear
+        dialHost.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(dialHost.view)
+        dialHost.didMove(toParent: self)
+
+        dial.$values
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] values in
+                self?.apply(values)
+            }
+            .store(in: &cancellables)
+    }
+
+    @objc
+    private func openDial() {
+        presentationBridge.isPresented = true
+    }
+
+    private func apply(_ values: CardModel) {
+        // Update your UIKit view hierarchy from dial.values.
+    }
+}
+```
+
+### Option 2: Built-in FAB (Use a passthrough container)
+
+If you want DialKit's built-in FAB in a UIKit app, keep `DialRoot` mounted but place the hosting view inside a passthrough container.
+
+When the drawer is closed, the container should let non-interactive overlay space fall through to UIKit.
+When the drawer is open, the container should stop passing touches through so backdrop tap-to-dismiss and drag-to-dismiss still work.
+
+```swift
+import Combine
+import DialKit
+import SwiftUI
+import UIKit
+
+struct CardModel: Codable, Equatable {
+    var title = "Card"
+    var cornerRadius = 24.0
+    var isEnabled = true
+}
+
+@MainActor
+final class DialPresentationBridge: ObservableObject {
+    @Published var isPresented = false
+}
+
+private struct DialFABOverlay: View {
+    @ObservedObject var presentation: DialPresentationBridge
+
+    var body: some View {
+        DialRoot(
+            position: .bottomRight,
+            storageID: "card-preview",
+            showsFAB: true,
+            isPresented: $presentation.isPresented
+        )
+    }
+}
+
+final class PassthroughHostingContainerView: UIView {
+    weak var hostedView: UIView?
+    var allowsPassthrough = true
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard allowsPassthrough else {
+            return super.hitTest(point, with: event)
+        }
+
+        guard
+            let hostedView,
+            !isHidden,
+            alpha > 0.01,
+            isUserInteractionEnabled
+        else {
+            return nil
+        }
+
+        let hostedPoint = convert(point, to: hostedView)
+        return interactiveHit(in: hostedView, at: hostedPoint, with: event)
+    }
+
+    private func interactiveHit(in view: UIView, at point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard
+            !view.isHidden,
+            view.alpha > 0.01,
+            view.isUserInteractionEnabled,
+            view.point(inside: point, with: event)
+        else {
+            return nil
+        }
+
+        for subview in view.subviews.reversed() {
+            let subviewPoint = view.convert(point, to: subview)
+            if let hitView = interactiveHit(in: subview, at: subviewPoint, with: event) {
+                return hitView
+            }
+        }
+
+        guard view !== hostedView else {
+            return nil
+        }
+
+        if view is UIControl || view is UIScrollView {
+            return view
+        }
+
+        return !(view.gestureRecognizers?.isEmpty ?? true) ? view : nil
+    }
+}
+
+final class CardViewController: UIViewController {
+    private let presentationBridge = DialPresentationBridge()
+    private let dialContainerView = PassthroughHostingContainerView()
+    private var cancellables: Set<AnyCancellable> = []
+
+    private let dial = DialPanelState(
+        name: "Card",
+        initial: CardModel(),
+        controls: [
+            .text("title", keyPath: \.title),
+            .slider("cornerRadius", keyPath: \.cornerRadius, range: 0.0...48.0, step: 1.0),
+            .toggle("isEnabled", keyPath: \.isEnabled)
+        ]
+    )
+
+    private lazy var dialHost = UIHostingController(
+        rootView: DialFABOverlay(presentation: presentationBridge)
+    )
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+
+        presentationBridge.$isPresented
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] isPresented in
+                self?.dialContainerView.allowsPassthrough = !isPresented
+            }
+            .store(in: &cancellables)
+
+        dialContainerView.translatesAutoresizingMaskIntoConstraints = false
+        dialContainerView.backgroundColor = .clear
+        view.addSubview(dialContainerView)
+
+        NSLayoutConstraint.activate([
+            dialContainerView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            dialContainerView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            dialContainerView.topAnchor.constraint(equalTo: view.topAnchor),
+            dialContainerView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+
+        addChild(dialHost)
+        dialHost.view.translatesAutoresizingMaskIntoConstraints = false
+        dialHost.view.backgroundColor = .clear
+        dialContainerView.hostedView = dialHost.view
+        dialContainerView.addSubview(dialHost.view)
+
+        NSLayoutConstraint.activate([
+            dialHost.view.leadingAnchor.constraint(equalTo: dialContainerView.leadingAnchor),
+            dialHost.view.trailingAnchor.constraint(equalTo: dialContainerView.trailingAnchor),
+            dialHost.view.topAnchor.constraint(equalTo: dialContainerView.topAnchor),
+            dialHost.view.bottomAnchor.constraint(equalTo: dialContainerView.bottomAnchor)
+        ])
+
+        dialHost.didMove(toParent: self)
+    }
+}
+```
+
+### Important Notes
+
+- Add the hosting controller high enough in your UIKit hierarchy for the drawer or FAB overlay to sit above your content.
+- `dial.values` remains the source of truth for your tuned values.
+- Keep `DialPanelState` alive for as long as you want the panel to exist.
+- If UIKit needs to drive `isPresented`, prefer an `ObservableObject` bridge over a plain stored `Bool`, so SwiftUI sees external state changes reliably.
+- If you mount and unmount the SwiftUI host from UIKit and observe stale drawer state across repeated open/close cycles, recreating the `UIHostingController` per presentation is safer than reusing one that has already driven the drawer lifecycle.
+
+
 ## Tips
 
 - Add `DialRoot` close to the top of your screen hierarchy so the drawer and optional FAB can overlay your content.
@@ -847,14 +907,23 @@ When you reconfigure a panel:
 - Keep your model small and focused. DialKit works best when each panel represents a coherent group of values.
 - Prefer stable path names because they become labels, nested control identifiers, and action paths.
 
-## Features
 
-- Config-driven controls keyed by writable key paths into your model
-- Shared global store for multiple panels
-- Optional draggable FAB with persisted position per `storageID`
-- Mobile drawer presentation plus inline presentation
-- Content-sized iPhone drawer with medium/tall drag states and shared multi-panel picker
-- Iterations viewer with an editable base, preview gallery, and optional persistence
-- Optional Save changes that writes tuned values into your Swift code
-- Built-in copy action, color picker, tap-to-edit sliders, drag guide marks, and slider step haptics
-- Nested groups, spring controls, transition controls, actions, text, toggle, color, select, and slider controls
+## Working on DialKit
+
+Clone the repo and run the tests from a Mac:
+
+```sh
+git clone https://github.com/mikelikesdesign/dialkit-ios.git
+cd dialkit-ios
+swift test                                   # DialKit and DialKitCore
+swift test --package-path Tools/DialKitSave  # the Save changes helper
+```
+
+The repo holds two packages:
+
+- `Package.swift`: the `DialKit` library (SwiftUI views in `Sources/DialKit`, model and state logic in `Sources/DialKitCore`). It has no dependencies.
+- `Tools/DialKitSave`: the `dialkit-save` Mac helper behind Save changes. It's a separate package so apps that use DialKit never download or compile SwiftSyntax.
+
+## License
+
+DialKit is available under the MIT license. See [LICENSE](LICENSE).
