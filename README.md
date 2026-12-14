@@ -19,7 +19,7 @@ When you like what you've tuned, ask it to set up [save changes](#save-changes-o
 
 This Swift package is based on the original [DialKit repository](https://github.com/joshpuckett/dialkit) by [Josh Puckett](https://github.com/joshpuckett).
 
-## What you get
+## Overview
 
 - Config-driven controls keyed by writable key paths into your model
 - Shared global store for multiple panels
