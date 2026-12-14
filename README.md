@@ -11,7 +11,7 @@ Connect DialKit iOS (https://github.com/mikelikesdesign/dialkit-ios) to my Xcode
 so I can tune [the screen and values you want to tweak] live.
 ```
 
-When you like what you've tuned, ask it to set up [Save changes](#save-changes-optional) too, or tap **Copy prompt** in the drawer and paste the values back into your agent.
+When you like what you've tuned, ask it to set up [save changes](#save-changes-optional) too, or tap **copy prompt** in the drawer and paste the values back into your agent.
 
 ![DialKit demo](media/dialkit.gif)
 
