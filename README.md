@@ -2,9 +2,9 @@
 
 Tune your SwiftUI app's values live, on device. DialKit adds a drawer of sliders, toggles, color pickers, and spring editors to any screen, so you can dial in sizes, colors, and animations while the app runs, compare versions side by side, and write the results straight back into your Swift code.
 
-## Try it with Claude Code
+## Try it
 
-Open your iOS project in [Claude Code](https://claude.com/claude-code) and paste:
+Open your iOS project in your coding agent and paste:
 
 ```text
 Add DialKit (https://github.com/mikelikesdesign/dialkit-ios) to this app as a Swift
@@ -18,7 +18,7 @@ hex strings, DialSpring for animations), bind the view to dial.values, and add a
 DialRoot overlay at the top of the screen. Then build and run it so I can try the drawer.
 ```
 
-When you like what you've tuned, ask it to set up [Save changes](#save-changes-optional) too, or tap **Copy prompt** in the drawer and paste the values back into Claude Code.
+When you like what you've tuned, ask it to set up [Save changes](#save-changes-optional) too, or tap **Copy prompt** in the drawer and paste the values back into your agent.
 
 ![DialKit demo](media/dialkit.gif)
 
