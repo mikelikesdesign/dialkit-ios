@@ -8,6 +8,12 @@ package protocol DialVersionPanel: AnyObject {
     var nextPresetName: String { get }
     var versionSaveError: DialVersionSaveError? { get }
     @discardableResult func savePreset(named name: String) -> Bool
+    func newVersion(named name: String) -> Bool
+    var lockedPaths: Set<String> { get }
+    func setLocked(_ locked: Bool, for path: String)
+    func randomize(in folder: String?)
+    func reset(in folder: String?)
+    func canReset(in folder: String?) -> Bool
     func loadPreset(id: UUID)
     func clearActivePreset()
     func deletePreset(id: UUID)
@@ -20,6 +26,7 @@ extension DialPanelState: DialVersionPanel {}
 
 package final class AnyDialPanelBox: ObservableObject, Identifiable {
     package let id: UUID
+    package var defaultCollapsed: Bool?
     package let objectWillChange = ObservableObjectPublisher()
 
     private var accordionExpandedStates: [String: Bool] = [:]
@@ -79,6 +86,13 @@ package final class AnyDialPanelBox: ObservableObject, Identifiable {
         versions?.savePreset(named: name) ?? false
     }
 
+    package func newVersion() -> Bool { versions?.newVersion(named: nextPresetName) ?? false }
+    package func locked(_ path: String) -> Bool { versions?.lockedPaths.contains(path) == true }
+    package func toggleLock(_ path: String) { versions?.setLocked(!locked(path), for: path) }
+    package func canReset(_ folder: String?) -> Bool { versions?.canReset(in: folder) ?? false }
+    package func randomize(_ folder: String? = nil) { versions?.randomize(in: folder) }
+    package func reset(_ folder: String? = nil) { versions?.reset(in: folder) }
+
     package func loadPreset(id: UUID) {
         versions?.loadPreset(id: id)
     }
@@ -117,6 +131,22 @@ public final class DialStore: ObservableObject {
 
     @Published package private(set) var panels: [AnyDialPanelBox] = []
 
+    package let presentationRequests = PassthroughSubject<(UUID, Bool), Never>()
+    private var openStates: [UUID: Bool] = [:]
+
+    public func getPanelOpen(_ id: UUID) -> Bool? { openStates[id] }
+    public func setPanelOpen(_ id: UUID, open: Bool) {
+        guard panels.contains(where: { $0.id == id }) else { return }
+        openStates[id] = open
+        presentationRequests.send((id, open))
+    }
+    public func togglePanelOpen(_ id: UUID) { setPanelOpen(id, open: !(getPanelOpen(id) ?? false)) }
+    package func didSetInlineOpen(_ id: UUID, open: Bool) { openStates[id] = open }
+
+    package func didPresent(_ id: UUID?) {
+        for panel in panels { openStates[panel.id] = panel.id == id }
+    }
+
     private init() {}
 
     package func register(_ panel: AnyDialPanelBox) {
@@ -127,8 +157,10 @@ public final class DialStore: ObservableObject {
         }
     }
 
-    package func unregister(id: UUID) {
-        panels.removeAll { $0.id == id }
+    package func unregister(_ panel: AnyDialPanelBox) {
+        guard panels.contains(where: { $0 === panel }) else { return }
+        openStates[panel.id] = nil
+        panels.removeAll { $0 === panel }
     }
 
     package func resetForTesting() {

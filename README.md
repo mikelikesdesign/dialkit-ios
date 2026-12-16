@@ -29,7 +29,12 @@ This Swift package is based on the original [DialKit repository](https://github.
 - Iterations viewer with an editable base, preview gallery, and optional persistence
 - Optional Save changes that writes tuned values into your Swift code
 - Built-in copy action, color picker, tap-to-edit sliders, drag guide marks, and slider step haptics
-- Nested groups, spring controls, transition controls, actions, text, toggle, color, select, and slider controls
+- Gradient fills, local images, ranges, angles, linked vectors, anchors, XY pads, seeds, steppers, progress playback, monitors, and Bézier paths
+- Nested groups, control locks, randomization, reset, springs, easing curves, and an independent timeline editor
+
+### Run the Poster demo
+
+Open [DialKitDemo.xcodeproj](Demo/DialKitDemo.xcodeproj), select an iPhone simulator, and run the **DialKitDemo** scheme in Debug. Tap the ink swatch to edit stops, play **Phase**, or open **Layout** to draw a path. Tap the poster to close the drawer and select **Timeline** to scrub **Spin**.
 
 ## Requirements
 
@@ -201,12 +206,15 @@ In drawer mode, `position` is the initial FAB anchor, not a panel alignment.
 Supported modes:
 
 - `.drawer`: draggable FAB + mobile bottom drawer
-- `.inline`: always-expanded panel rendered in place
+- `.inline`: a panel rendered in place with a collapsible header
+
+Both initializers accept `theme: .dark` (default), `.light`, or `.system`. The drawer and timeline are hidden in optimized builds by default. Set `productionEnabled: true` on each editor you want to ship. Model bindings and timeline playback remain active when the editor is hidden. Source saving stays Debug-only.
 
 Drawer behavior:
 
 - `defaultOpen: false` starts closed with only the FAB visible when you use the legacy drawer initializer
 - `defaultOpen: true` starts with the drawer open at the medium height
+- `defaultCollapsed` on the first panel overrides the initial drawer default. An external presentation binding takes priority.
 - the mobile drawer can be dragged between medium and tall states, then dragged down to dismiss
 - short control lists size the drawer to content; longer lists scroll once the drawer reaches its height cap
 - `isPresented` makes the host app the source of truth for drawer visibility
@@ -345,6 +353,22 @@ versions and selection intact. The built-in save button displays the error.
 included in `Codable`. Include a property in your encoding if it must survive
 an app restart.
 
+### Panel tools and controller writes
+
+Tap **…** in the toolbar or a folder to randomize or reset its contents. Long-press a value or an individual transition field to lock it. Tap the padlock to unlock. Tools keep the selected version and skip locks. Randomize also skips actions, text, images, monitors, paths, transitions, and progress. A small tick marks a changed slider’s original position. Text rows expand to five lines.
+
+```swift
+dial.setValue("layout.angle", -15.0)
+dial.setValues(["layout": ["angle": 35.0, "count": 4]])
+dial.setLocked(true, for: "layout.angle")
+dial.randomize(in: "layout")
+dial.reset(in: "layout")
+dial.resetValues()
+dial.setOpen(true)
+```
+
+`setValue` and `setValues` validate writes using the control definitions. They accept dot paths and nested dictionaries, skip invalid values, and never fire actions. Explicit writes and version switches can change locked values. `resetValues()` returns to V1 and restores code defaults. Use `reset()` for a lock-aware reset of the selected version. Locks last for the life of the panel state.
+
 ### `DialStore`
 
 ```swift
@@ -392,7 +416,7 @@ Supported controls:
 - `slider`: numeric values backed by `Double`, `Float`, `CGFloat`, or `Int`, with optional `step` and `unit`
 - `toggle`: `Bool`
 - `text`: `String`
-- `color`: `String` hex color values
+- `color`: `String` solid colors and gradients. Set `allowGradient: false` to limit a field to solids.
 - `select`: `String` with either `[String]` or `[DialOption]`
 - `spring`: `DialSpring`
 - `transition`: `DialTransition`
@@ -400,6 +424,47 @@ Supported controls:
 - `action`: callback-only button routed through `onAction`
 
 Paths are also used to generate stable action identifiers. A nested action inside `group("motion")` with `action("shuffle")` is delivered as `motion.shuffle`.
+
+### Additional controls
+
+The initial model supplies each starting value. Omit a slider’s range for automatic bounds. For a vector, supply two to four coordinates and optionally a `DialAxis` per coordinate. A shared `range:` and `step:` also work.
+
+```swift
+struct Study: Codable, Equatable {
+    var fade = [20.0, 80.0]
+    var angle = 35.0
+    var scale = [1.0, 1.0]
+    var origin = "center"
+    var offset = CGPoint.zero
+    var rings = 6
+    var seed = 42
+    var progress = 0.0
+    var trail = "M 16 102 C 100 102 157 30 254 30"
+    var cover = ""
+}
+
+let study = DialPanelState(name: "Study", initial: Study(), controls: [
+    .range("fade", keyPath: \.fade, range: 0...100, unit: "%"),
+    .angle("angle", keyPath: \.angle),
+    .vector("scale", keyPath: \.scale, range: 0...3, linked: true),
+    .anchor("origin", keyPath: \.origin),
+    .pad("offset", keyPath: \.offset, x: DialAxis(-2...2), y: DialAxis(-1...1)),
+    .stepper("rings", keyPath: \.rings, range: 1...12),
+    .seed("seed", keyPath: \.seed),
+    .progress("progress", keyPath: \.progress, duration: 2, loop: true),
+    .path("trail", keyPath: \.trail),
+    .image("cover", keyPath: \.cover, options: ["coast.jpg", "mountains.jpg"]),
+    .monitor("uptime", interval: 100, unit: "s") { ProcessInfo.processInfo.systemUptime }
+])
+```
+
+- Drag either end of a range or move the band. Scrub a numeric field or tap to type. Linked coordinates preserve proportions, with a shared offset when the edited coordinate starts at zero.
+- On iOS, press the angle knob to bring up a compact dial near the bottom of the screen. Keep your thumb down and turn clockwise or counterclockwise around the dial. Lift to keep the angle. Angles wrap at 360°. Tap the number for exact entry.
+- Anchors use the nine strings in `DialAnchors.positions`. The continuous pad uses positive Y upward. Double-tap to reset.
+- **Draw** fits an open cubic path. In **Edit**, drag points and tangents, tap the curve to insert a point, or double-tap an anchor to remove it. The SVG subset accepts one absolute `M` followed by cubic `C` segments. Use `DialPath(study.values.trail)?.point(at: study.values.progress)` to sample the curve. Overlay `DialPathCanvas(value: $study.values.trail)` to edit directly over artwork.
+- Images use option strings or local data URLs. Choose or drop a file up to 10 MB. Removing it returns an empty string. Prefer small assets for persisted versions.
+- Monitors keep 60 samples locally while visible, with an interval in milliseconds. Samples never enter the model or saved values.
+- On a hardware keyboard, use arrows on focused sliders and pads, Shift for larger steps, Home to reset the pad, and Return to type a slider value. Assign shortcuts with `DialRoot().dialShortcuts(["opacity": KeyboardShortcut("o", modifiers: .command)])`. The shortcut advances the slider one step, Shift reverses it, and a toggle shortcut flips its value.
 
 ### `DialOption`
 
@@ -443,11 +508,11 @@ Drawer mode uses one shared drawer. If multiple panels are active, DialKit shows
 
 ## Iterations viewer
 
-Tap **New version** (the plus icon) to fork the current values and start editing the new version. As soon as the drawer has two versions, a horizontal row of thumbnails appears beneath the toolbar. Tap a thumbnail to switch and keep tuning. Swipe sideways to reach more versions.
+Tap **New version** to move edits since selection into a new version. The previous version retains its earlier values and preview. Switching directly keeps edits with the version you leave. In code, use `newVersion(named:)` for this behavior. The existing `savePreset(named:)` duplicates the current values. `hasEdits` and `keepEdits()` let a custom gallery inspect and commit edits. As soon as the drawer has two versions, a horizontal row of thumbnails appears beneath the toolbar. Tap a thumbnail to switch and keep tuning. Swipe sideways to reach more versions.
 
 The panel toolbar holds **Copy prompt** (and **Save changes** while the [helper](#save-changes-optional) runs). Below it, the versions row shows **New version**, and once there are two or more versions, a grid button beside it in both drawer and inline mode. Tap it to open the full gallery. The iPhone sheet opens partway so you can still see the running app. Drag up for more room, or tap a thumbnail to load it and return to the editor. Closing or swiping down leaves the selection alone.
 
-**V1** is the editable base. New saves default to **V2**, **V3**, and so on. Older saved names like **Version 3** count toward the next number. Changes belong to the selected version. Use a card’s **…** menu or long-press to rename it or delete a saved version. The base can be renamed but cannot be deleted; deleting the selected version restores the base. **Copy prompt** still copies the active values and the instruction to apply them as defaults.
+**V1** is the editable base. New saves default to **V2**, **V3**, and so on. Older saved names like **Version 3** count toward the next number. Changes belong to the selected version. Use a card’s **…** menu or long-press to rename it or delete a saved version. The base can be renamed but cannot be deleted. Deleting the selected version selects its predecessor. Duplicate names receive a numeric suffix. **Copy prompt** still copies the active values and the instruction to apply them as defaults.
 
 On iOS, DialKit captures the exposed area of the app above or below the editor when you save, switch from the strip, or open Versions. The strip also refreshes the active thumbnail after edits settle. Previews come from the editor’s own window. If no preview is available, the version still works. To focus every thumbnail on a particular design, supply a sized SwiftUI view on `DialRoot`:
 
@@ -539,7 +604,32 @@ DialKit remembers the file and line where each `DialPanelState` is created. For 
 1. a labeled argument in the panel's `initial:` value, such as `initial: CardModel(cornerRadius: 12)`;
 2. otherwise the property's default in the model, such as `var cornerRadius = 24.0`.
 
-It replaces number, Bool and string literals, and `DialSpring` and `DialTransition` values, and leaves the rest of the file untouched. Nested model structs work the same way. Anything else, such as a value computed in code or a property without a default, is skipped: the button reads **Saved 3 of 4** (or **Couldn't save**), and for the next 10 seconds the filled Copy prompt button copies just the values that weren't written. The helper's Terminal lists what it skipped and why.
+The helper writes number, Boolean and string literals, numeric arrays of two to four elements, literal `CGPoint(x:y:)` coordinates, and `DialSpring` and `DialTransition` values. It also follows explicit clip, step, and track literals inside `DialTimelineState(clips:)`. It leaves computed expressions, omitted arguments, and uploaded images alone. A partial save reports the count. DialKit copies a prompt for the skipped model keys and offers a manual copy if the pasteboard is unavailable.
+
+## Timeline
+
+Keep the state in your view and mount the dock separately from `DialRoot`.
+
+```swift
+@StateObject private var motion = DialTimelineState(name: "Card", clips: [
+    "enter": DialClip(at: 0, duration: 0.7, from: ["y": 24, "opacity": 0],
+                      to: ["y": 0, "opacity": 1],
+                      transition: .spring(.time(duration: 0.7, bounce: 0.2)))
+], autoplay: false)
+
+var body: some View {
+    VStack {
+        Text("Card")
+            .opacity(motion["enter"]?.current["opacity"] ?? 0)
+            .offset(y: motion["enter"]?.current["y"] ?? 0)
+        DialTimeline(motion)
+    }
+}
+```
+
+Call `play()`, `pause()`, `replay()`, or `seek(seconds)`. Scrub the ruler, drag a bar to move it, drag its edges to resize, and tap to edit endpoints and transitions. The zoom button cycles from 1× to 8×. The percentage button cycles through 100%, 25%, and 5% for every timeline and progress control without changing their durations.
+
+Use `steps: [DialStep]` for a sequence, or `props: [String: DialTrack]` for independent numeric properties with delays. Group clip keys with a dot, such as `card.enter`. Set `loop: true` on a clip to repeat its cycle and `loopFrom: 0` on the timeline to repeat playback from the beginning. The timeline’s own versions, Copy prompt, and optional Save changes operate on its clip dictionary.
 
 ## Actions
 
@@ -615,21 +705,14 @@ let physics = DialTransition.default.switching(to: .advanced)
 
 ## Colors
 
-Color controls are stored as strings for parity with the upstream DialKit model.
-
-Supported formats:
-
-- `#RGB`
-- `#RRGGBB`
-- `#RRGGBBAA`
-
-Example:
+Fills use CSS strings. The parser accepts three-, four-, six-, and eight-digit hex, RGB, HSL, OKLCH, Display P3, transparent, linear, radial, and conic gradients. Tap the swatch to change modes, edit opacity, add or move stops, or adjust the center and angle. Use `allowGradient: false` for solid-only fields.
 
 ```swift
-var fill = "#F97316"
+let ink = "linear-gradient(115deg, #FFB25F, #FF4733 54%, #CB74FF)"
+DialFillPreview(css: ink).frame(height: 120)
 ```
 
-DialKit converts these values to SwiftUI colors internally for the built-in control UI, and the built-in color control preserves alpha when you use `#RRGGBBAA`.
+For shape fills, use `DialFill(ink)?.style(in: size)` with the target size.
 
 ## Runtime Reconfiguration
 
@@ -645,7 +728,7 @@ dial.configure(
 
 When you reconfigure a panel:
 
-- compatible current values are preserved
+- tuned values are preserved. Values still at the previous defaults adopt new defaults, including in versions and persisted archives that recorded the defaults
 - invalid values are clamped or reset to fallback values
 - existing presets are normalized to the new control schema
 

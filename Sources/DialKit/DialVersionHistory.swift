@@ -102,7 +102,7 @@ struct DialVersionHistory: View {
             Button("Cancel", role: .cancel) {}
         } message: { item in
             Text(item.id == panel.activePresetID ?
-                 "Deleting “\(item.name)” returns this panel to “\(panel.baseVersionName)”." :
+                 "Deleting “\(item.name)” selects the previous version." :
                  "“\(item.name)” will be removed from this panel.")
         }
     }

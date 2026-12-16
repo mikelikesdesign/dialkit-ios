@@ -68,6 +68,13 @@ private final class CaptureSource: ObservableObject {
         guard region.width >= 44, region.height >= 44 else { return nil }
         return thumbnail(size: region.size) { context in
             context.translateBy(x: -region.minX, y: -region.minY)
+            // A thumb can pause long enough for a thumbnail while the dial is still up.
+            #if os(iOS)
+            if window.subviews.contains(where: { $0 is DialAngleOverlay }),
+               let root = window.rootViewController?.view {
+                return root.drawHierarchy(in: root.convert(root.bounds, to: window), afterScreenUpdates: true)
+            }
+            #endif
             return window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }
     }

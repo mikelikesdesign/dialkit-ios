@@ -8,15 +8,21 @@ import AppKit
 #endif
 
 enum DialTheme {
-    static let panelBackground = dialColor(from: "#212121") ?? Color(.sRGB, white: 0.13, opacity: 1)
-    static let border = Color.white.opacity(0.10)
-    static let borderSoft = Color.white.opacity(0.06)
-    static let surface = Color.white.opacity(0.05)
-    static let surfaceActive = Color.white.opacity(0.11)
-    static let textRoot = Color.white
-    static let textSection = Color.white.opacity(0.70)
-    static let textLabel = Color.white.opacity(0.70)
-    static let textMuted = Color.white.opacity(0.40)
+    #if canImport(UIKit)
+    static let panelBackground = Color(uiColor: UIColor { traits in
+        UIColor(white: traits.userInterfaceStyle == .dark ? 0.13 : 0.99, alpha: 1)
+    })
+    #else
+    static let panelBackground = Color(nsColor: .windowBackgroundColor)
+    #endif
+    static let border = Color.primary.opacity(0.10)
+    static let borderSoft = Color.primary.opacity(0.06)
+    static let surface = Color.primary.opacity(0.05)
+    static let surfaceActive = Color.primary.opacity(0.11)
+    static let textRoot = Color.primary
+    static let textSection = Color.primary.opacity(0.70)
+    static let textLabel = Color.primary.opacity(0.70)
+    static let textMuted = Color.primary.opacity(0.40)
     static let shadow = Color.black.opacity(0.45)
 }
 
@@ -768,6 +774,7 @@ struct DialDrawerHost: View {
         showsFAB: Bool,
         isPresented: Binding<Bool>? = nil
     ) {
+        let defaultOpen = store.panels.first?.defaultCollapsed.map { !$0 } ?? defaultOpen
         let initialPresentation = dialInitialDrawerPresentation(
             defaultOpen: defaultOpen,
             externalIsPresented: isPresented?.wrappedValue
@@ -887,7 +894,21 @@ struct DialDrawerHost: View {
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .onAppear {
-            selectedPanelID = dialResolvedPanelSelection(current: selectedPanelID, available: store.panels.map(\.id))
+            if let selected = store.panels.first(where: { store.getPanelOpen($0.id) == true }) {
+                selectedPanelID = selected.id
+                if !drawerPresentation.isExpanded { presentDrawer(.medium) }
+            } else {
+                selectedPanelID = dialResolvedPanelSelection(current: selectedPanelID, available: store.panels.map(\.id))
+            }
+        }
+        .onReceive(store.presentationRequests) { id, open in
+            if open {
+                selectedPanelID = id
+                presentDrawer(.medium)
+            } else if activePanel?.id == id { hideDrawer() }
+        }
+        .onChange(of: drawerPresentation.isExpanded ? activePanel?.id : nil, initial: true) { _, id in
+            store.didPresent(id)
         }
         .onChange(of: store.panels.map(\.id)) { _, ids in
             selectedPanelID = dialResolvedPanelSelection(current: selectedPanelID, available: ids)
@@ -1181,7 +1202,7 @@ private struct DialDrawerPanel: View {
 
         VStack(alignment: .leading, spacing: 0) {
             Capsule()
-                .fill(Color.white.opacity(0.22))
+                .fill(Color.primary.opacity(0.22))
                 .frame(width: 42, height: 5)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 10)
@@ -1290,6 +1311,7 @@ private struct DialPanelControlsView: View {
     let onMeasuredControlsHeight: ((CGFloat) -> Void)?
 
     @Environment(\.dialCaptureVersion) private var captureVersion
+    @Environment(\.dialShortcuts) private var shortcuts
     @State private var showsHistory = false
     @State private var showsVersionSaveError = false
     @State private var measuredControlsContentHeight: CGFloat = 0
@@ -1383,6 +1405,13 @@ private struct DialPanelControlsView: View {
 
                 measuredControlsContentHeight = newHeight
                 onMeasuredControlsHeight?(newHeight)
+            }
+            .task(id: panel.id) {
+                // Preserve the original thumbnail before a first edit moves to V2.
+                if panel.thumbnail(for: panel.activePresetID) == nil {
+                    await Task.yield()
+                    if !Task.isCancelled { captureCurrentVersion() }
+                }
             }
             .onAppear {
                 panel.pruneAccordionExpanded(validIDs: accordionIDs)
@@ -1479,13 +1508,17 @@ private struct DialPanelControlsView: View {
 
     /// Save changes and Copy prompt, like web's panel toolbar.
     private var toolbar: some View {
-        DialCopyAndSaveButtons(panel: panel, client: DialSaveClient.shared)
+        HStack(spacing: 6) {
+            DialCopyAndSaveButtons(panel: panel, client: DialSaveClient.shared)
+            DialSpeedButton()
+            DialToolsMenu(panel: panel)
+        }
             .alert("Couldn't Save Version", isPresented: $showsVersionSaveError) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(panel.versionSaveError?.localizedDescription ?? "The model could not be copied.")
             }
-            .sheet(isPresented: $showsHistory) { DialVersionHistory(panel: panel) }
+            .dialSheet(isPresented: $showsHistory) { DialVersionHistory(panel: panel) }
     }
 
     /// New version and the grid button, at the top of the versions area like web's gallery row.
@@ -1510,7 +1543,7 @@ private struct DialPanelControlsView: View {
         HStack(spacing: 6) {
             Button {
                 captureCurrentVersion()
-                showsVersionSaveError = !panel.savePreset(named: panel.nextPresetName)
+                showsVersionSaveError = !panel.newVersion()
             } label: {
                 HStack(spacing: 8) {
                     DialAddVersionIcon()
@@ -1564,6 +1597,10 @@ private struct DialPanelControlsView: View {
                 dividerVisibility: dialSectionDividerVisibility(at: index, in: controls),
                 measurement: measurement
             )
+            .modifier(DialLockModifier(panel: panel, control: control))
+            .modifier(DialShortcutModifier(control: control, shortcut: shortcuts[control.path],
+                                            enabled: !measurement && !panel.locked(control.path) && focusedTextEntryID == nil))
+            .environment(\.dialMeasuring, measurement)
         }
     }
 
@@ -1576,6 +1613,28 @@ private struct DialPanelControlsView: View {
         measurement: Bool
     ) -> AnyView {
         switch control.kind {
+        case let .range(axis, value):
+            return AnyView(DialRangeRow(title: control.label, axis: axis, values: value.binding))
+        case let .angle(step, value):
+            return AnyView(DialAngleRow(title: control.label, step: step, degrees: value.binding) {
+                panel.toggleLock(control.path)
+            })
+        case let .vector(axes, linked, value):
+            return AnyView(DialVectorRow(title: control.label, axes: axes, initialLink: linked, values: value.binding))
+        case let .anchor(value):
+            return AnyView(DialAnchorRow(title: control.label, value: value.binding))
+        case let .integer(axis, seed, value):
+            return AnyView(DialIntegerRow(title: control.label, axis: axis, seed: seed, value: value.binding))
+        case let .progress(duration, loop, value):
+            return AnyView(DialProgressRow(title: control.label, duration: duration, loop: loop, value: value.binding).id(panel.activePresetID))
+        case let .pad(x, y, initial, value):
+            return AnyView(DialPadRow(title: control.label, x: x, y: y, initial: initial, value: value.binding))
+        case let .path(size, value):
+            return AnyView(DialPathRow(title: control.label, size: size, value: value.binding))
+        case let .image(options, value):
+            return AnyView(DialImageRow(title: control.label, options: options, value: value.binding))
+        case let .monitor(spec):
+            return AnyView(DialMonitorRow(title: control.label, spec: spec))
         case let .slider(slider):
             return AnyView(DialSliderRow(title: control.label, slider: slider))
         case let .toggle(toggle):
@@ -1601,6 +1660,7 @@ private struct DialPanelControlsView: View {
                 DialColorRow(
                     title: control.label,
                     hexValue: Binding(get: color.get, set: color.set),
+                    allowGradient: color.allowGradient,
                     focusID: focusID,
                     onFocusChange: focusID.map { id in
                         { isFocused in
@@ -1616,6 +1676,7 @@ private struct DialPanelControlsView: View {
                 DialSpringControl(
                     title: control.label,
                     control: spring,
+                    panel: panel, path: control.path,
                     isExpanded: accordionBinding(id: control.id, defaultOpen: true),
                     dividerVisibility: dividerVisibility
                 )
@@ -1626,6 +1687,7 @@ private struct DialPanelControlsView: View {
                 DialTransitionControl(
                     title: control.label,
                     control: transition,
+                    panel: panel, path: control.path,
                     isExpanded: accordionBinding(id: control.id, defaultOpen: true),
                     dividerVisibility: dividerVisibility,
                     bezierFocusID: focusID,
@@ -1642,7 +1704,8 @@ private struct DialPanelControlsView: View {
                     title: control.label,
                     isExpanded: accordionBinding(id: control.id, defaultOpen: !group.collapsed),
                     showsTopDivider: dividerVisibility.showsTopDivider,
-                    showsBottomDivider: dividerVisibility.showsBottomDivider
+                    showsBottomDivider: dividerVisibility.showsBottomDivider,
+                    tools: DialToolsMenu(panel: panel, folder: control.path)
                 ) {
                     controlList(group.children, measurement: measurement)
                 }
@@ -1694,7 +1757,7 @@ struct DialPanelContainer: View {
         self.panel = panel
         self.defaultOpen = defaultOpen
         self.inline = inline
-        self._isOpen = State(initialValue: inline || defaultOpen)
+        self._isOpen = State(initialValue: panel.defaultCollapsed.map { !$0 } ?? (inline || defaultOpen))
     }
 
     var body: some View {
@@ -1710,6 +1773,13 @@ struct DialPanelContainer: View {
             }
         }
         .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isOpen)
+        .onAppear {
+            if let previous = DialStore.shared.getPanelOpen(panel.id) { isOpen = previous }
+            DialStore.shared.didSetInlineOpen(panel.id, open: isOpen)
+        }
+        .onReceive(DialStore.shared.presentationRequests) { id, open in
+            if id == panel.id { isOpen = open }
+        }
     }
 
     private var collapsedButton: some View {
@@ -1740,10 +1810,13 @@ struct DialPanelContainer: View {
                 .padding(.top, 12)
                 .padding(.bottom, 8)
 
-            DialPanelControlsView(
-                panel: panel,
-                keyboardOverlap: keyboardObserver.overlap
-            )
+            if isOpen {
+                DialPanelControlsView(
+                    panel: panel,
+                    versionStripHeight: panel.presets.isEmpty ? 0 : 78,
+                    keyboardOverlap: keyboardObserver.overlap
+                )
+            }
         }
         .frame(width: 280)
         .background {
@@ -1766,7 +1839,12 @@ struct DialPanelContainer: View {
 
             Spacer(minLength: 0)
 
-            if !inline {
+            if inline {
+                Button { DialStore.shared.setPanelOpen(panel.id, open: !isOpen) } label: {
+                    Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+                        .frame(width: 28, height: 28)
+                }.buttonStyle(.plain).accessibilityLabel(isOpen ? "Collapse" : "Expand")
+            } else {
                 Button {
                     isOpen = false
                 } label: {
@@ -2212,6 +2290,7 @@ private struct DialFolderSection<Content: View>: View {
     let showsTopDivider: Bool
     let showsBottomDivider: Bool
     let content: Content
+    let tools: DialToolsMenu?
 
     @State private var measuredContentHeight: CGFloat?
 
@@ -2220,12 +2299,14 @@ private struct DialFolderSection<Content: View>: View {
         isExpanded: Binding<Bool>,
         showsTopDivider: Bool = false,
         showsBottomDivider: Bool = false,
+        tools: DialToolsMenu? = nil,
         @ViewBuilder content: () -> Content
     ) {
         self.title = title
         self._isExpanded = isExpanded
         self.showsTopDivider = showsTopDivider
         self.showsBottomDivider = showsBottomDivider
+        self.tools = tools
         self.content = content()
     }
 
@@ -2235,26 +2316,29 @@ private struct DialFolderSection<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Button {
-                withAnimation(folderAnimation) {
-                    isExpanded.toggle()
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Text(title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(DialTheme.textSection)
+            HStack(spacing: 4) {
+                Button {
+                    withAnimation(folderAnimation) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(title)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DialTheme.textSection)
 
-                    Spacer(minLength: 0)
+                        Spacer(minLength: 0)
 
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(DialTheme.textLabel.opacity(0.8))
-                        .rotationEffect(.degrees(isExpanded ? 0 : 180))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(DialTheme.textLabel.opacity(0.8))
+                            .rotationEffect(.degrees(isExpanded ? 0 : 180))
+                    }
+                    .frame(height: 36)
                 }
-                .frame(height: 36)
+                .buttonStyle(.plain)
+                tools
             }
-            .buttonStyle(.plain)
 
             VStack(spacing: 6) {
                 content
@@ -2266,6 +2350,7 @@ private struct DialFolderSection<Content: View>: View {
                         .preference(key: DialFolderContentHeightKey.self, value: proxy.size.height)
                 }
             }
+            .transformEnvironment(\.dialFolderExpanded) { $0 = $0 && isExpanded }
             .frame(height: isExpanded ? measuredContentHeight : 0, alignment: .top)
             .clipped()
             .opacity(isExpanded ? 1 : 0)
@@ -2341,7 +2426,7 @@ private struct DialSegmentedControl<Value: Hashable>: View {
                         } label: {
                             Text(option.label)
                                 .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(selection == option.value ? Color.white.opacity(0.82) : DialTheme.textLabel)
+                                .foregroundStyle(selection == option.value ? Color.primary.opacity(0.82) : DialTheme.textLabel)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                         .buttonStyle(.plain)
@@ -2432,6 +2517,7 @@ private struct DialSelectRow: View {
             .background(DialRowBackground(cornerRadius: 8))
         }
         .buttonStyle(.plain)
+        .disabled(options.isEmpty)
     }
 }
 
@@ -2450,15 +2536,17 @@ private struct DialTextRow: View {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(DialTheme.textLabel)
 
-            TextField(placeholder, text: $text)
+            TextField(placeholder, text: $text, axis: .vertical)
+                .lineLimit(1...5)
                 .dialWordsAutocapitalization()
                 .multilineTextAlignment(.trailing)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(DialTheme.textLabel)
-                .tint(.white)
+                .tint(.primary)
                 .focused($isFocused)
         }
-        .frame(height: 36)
+        .padding(.vertical, 8)
+        .frame(minHeight: 36)
         .padding(.horizontal, 12)
         .background(DialRowBackground(cornerRadius: 8))
         .dialTextEntryRowID(focusID)
@@ -2471,19 +2559,24 @@ private struct DialTextRow: View {
 private struct DialColorRow: View {
     let title: String
     @Binding var hexValue: String
+    let allowGradient: Bool
+    @State private var editingFill = false
     let focusID: String?
     let onFocusChange: ((Bool) -> Void)?
 
     @State private var draft: String
     @FocusState private var isFocused: Bool
 
-    init(title: String, hexValue: Binding<String>, focusID: String? = nil, onFocusChange: ((Bool) -> Void)? = nil) {
+    init(title: String, hexValue: Binding<String>, allowGradient: Bool, focusID: String? = nil, onFocusChange: ((Bool) -> Void)? = nil) {
         self.title = title
         self._hexValue = hexValue
+        self.allowGradient = allowGradient
         self.focusID = focusID
         self.onFocusChange = onFocusChange
-        self._draft = State(initialValue: hexValue.wrappedValue.uppercased())
+        self._draft = State(initialValue: hexValue.wrappedValue)
     }
+
+    private var showsFillSummary: Bool { !isFocused && hexValue.lowercased().contains("-gradient(") }
 
     private var pickerBinding: Binding<Color> {
         Binding {
@@ -2505,52 +2598,56 @@ private struct DialColorRow: View {
             Spacer(minLength: 8)
 
             TextField("#FFFFFF", text: $draft)
-                .dialCharactersAutocapitalization()
                 .disableAutocorrection(true)
                 .multilineTextAlignment(.trailing)
                 .font(.system(size: 13, weight: .medium, design: .monospaced))
-                .foregroundStyle(DialTheme.textLabel)
-                .frame(width: 88)
+                .frame(maxWidth: 170)
                 .focused($isFocused)
+                .foregroundStyle(showsFillSummary ? Color.clear : DialTheme.textLabel)
+                .overlay(alignment: .trailing) {
+                    if showsFillSummary, let fill = DialFill(hexValue) {
+                        Text("\(fill.mode.rawValue.capitalized) · \(fill.stops.count) stops")
+                            .font(.system(size: 13, weight: .medium)).foregroundStyle(DialTheme.textLabel)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .onChange(of: hexValue) { _, newValue in
-                    draft = newValue.uppercased()
+                    draft = newValue
                 }
                 .onSubmit(commitDraft)
 
-            #if canImport(UIKit)
-            DialColorWellButton(selection: pickerBinding)
-            #else
-            ColorPicker("", selection: pickerBinding, supportsOpacity: true)
-                .labelsHidden()
-                .frame(width: 24, height: 24)
-            #endif
+            if allowGradient || !dialIsValidHexColor(hexValue) {
+                Button { editingFill = true } label: {
+                    DialFillPreview(css: hexValue).frame(width: 32, height: 24)
+                        .clipShape(.rect(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(DialTheme.border))
+                }.buttonStyle(.plain).accessibilityLabel("Edit " + title)
+                .dialSheet(isPresented: $editingFill) {
+                    DialFillEditor(title: title, value: $hexValue, allowGradient: allowGradient)
+                }
+            } else {
+                #if canImport(UIKit)
+                DialColorWellButton(selection: pickerBinding)
+                #else
+                ColorPicker("", selection: pickerBinding, supportsOpacity: true).labelsHidden()
+                #endif
+            }
         }
         .frame(height: 36)
         .padding(.horizontal, 12)
         .background(DialRowBackground(cornerRadius: 8))
         .dialTextEntryRowID(focusID)
         .onChange(of: isFocused) { _, newValue in
+            if !newValue { commitDraft() }
             onFocusChange?(newValue)
         }
     }
 
     private func commitDraft() {
-        let filtered = String(draft.uppercased().filter { $0.isHexDigit || $0 == "#" })
-        let normalized: String
-        if filtered.isEmpty {
-            normalized = hexValue
-        } else if filtered.first == "#" {
-            normalized = String(filtered.prefix(9))
-        } else {
-            normalized = "#" + String(filtered.prefix(8))
-        }
-
-        if dialIsValidHexColor(normalized) {
-            hexValue = normalized
-            draft = normalized
-        } else {
-            draft = hexValue.uppercased()
-        }
+        var text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if dialIsValidHexColor("#" + text) { text = "#" + text }
+        if let fill = DialFill(text), allowGradient || fill.mode == .solid { hexValue = text }
+        draft = hexValue
     }
 }
 
@@ -2805,7 +2902,7 @@ private final class DialHorizontalIntentPanGestureRecognizer: UIGestureRecognize
 }
 #endif
 
-private struct DialSliderRow: View {
+struct DialSliderRow: View {
     let title: String
     let slider: DialResolvedSlider
     /// The value when the parent built this row. Stored, not read through `slider.get`,
@@ -2813,6 +2910,8 @@ private struct DialSliderRow: View {
     /// can treat the row as unchanged and skip redrawing it until the drag ends.
     private let value: Double
 
+    @State private var typing = false
+    @State private var input = ""
     @State private var isInteracting = false
     @State private var interactionStartValue: Double?
     @State private var lastHapticValue: Double?
@@ -2828,7 +2927,8 @@ private struct DialSliderRow: View {
 
     private var progress: CGFloat {
         guard slider.range.upperBound > slider.range.lowerBound else { return 0 }
-        return CGFloat((value - slider.range.lowerBound) / (slider.range.upperBound - slider.range.lowerBound))
+        guard value.isFinite else { return 0 }
+        return min(1, max(0, (value - slider.range.lowerBound) / (slider.range.upperBound - slider.range.lowerBound)))
     }
 
     var body: some View {
@@ -2841,7 +2941,7 @@ private struct DialSliderRow: View {
                 HStack(spacing: 0) {
                     ForEach(0..<11, id: \.self) { _ in
                         Capsule()
-                            .fill(Color.white.opacity(isInteracting ? 0.15 : 0))
+                            .fill(Color.primary.opacity(isInteracting ? 0.15 : 0))
                             .frame(width: 1, height: 8)
                             .frame(maxWidth: .infinity)
                     }
@@ -2849,13 +2949,19 @@ private struct DialSliderRow: View {
                 .padding(.horizontal, 8)
 
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.white.opacity(isInteracting ? 0.14 : 0.10))
+                    .fill(Color.primary.opacity(isInteracting ? 0.14 : 0.10))
                     .frame(width: width * progress)
 
-                RoundedRectangle(cornerRadius: 99, style: .continuous)
-                    .fill(Color.white.opacity(0.8))
-                    .frame(width: 3, height: 20)
-                    .offset(x: max(width * progress - 2, 6))
+                if let original = slider.original, original != value, slider.range.upperBound > slider.range.lowerBound {
+                    let fraction = (original - slider.range.lowerBound) / (slider.range.upperBound - slider.range.lowerBound)
+                    Capsule().fill(Color.primary.opacity(0.42)).frame(width: 1, height: 6)
+                        .offset(x: max(4, min(width-4, fraction*width)), y: 13)
+                }
+
+                let nearLabel = width * progress < CGFloat(title.count) * 7.5 + 14 || width * (1 - progress) < CGFloat(formattedValue.count) * 8 + 12
+                Capsule().fill(Color.primary.opacity(0.8))
+                    .frame(width: 3, height: nearLabel ? 6 : 20)
+                    .offset(x: min(width - 7, max(width * progress - 2, 5)), y: nearLabel ? 12 : 0)
 
                 HStack(spacing: 12) {
                     Text(title)
@@ -2866,7 +2972,7 @@ private struct DialSliderRow: View {
 
                     Text(formattedValue)
                         .font(.system(size: 13, weight: .medium, design: .monospaced))
-                        .foregroundStyle(isInteracting ? Color.white : DialTheme.textLabel)
+                        .foregroundStyle(isInteracting ? Color.primary : DialTheme.textLabel)
                 }
                 .padding(.horizontal, 10)
             }
@@ -2912,6 +3018,33 @@ private struct DialSliderRow: View {
             #endif
         }
         .frame(height: 36)
+        .onTapGesture { input = dialFormattedNumber(value, step: slider.step); typing = true }
+        .accessibilityElement(children: .ignore)
+        .focusable()
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .home, .end, .return]) { press in
+            if press.key == .return {
+                input = dialFormattedNumber(value, step: slider.step)
+                typing = true
+            } else if press.key == .home { slider.set(slider.range.lowerBound) }
+            else if press.key == .end { slider.set(slider.range.upperBound) }
+            else {
+                let offset = press.key == .leftArrow || press.key == .downArrow ? -slider.step : slider.step
+                slider.set(min(slider.range.upperBound, max(slider.range.lowerBound, value + offset * (press.modifiers.contains(.shift) ? 10 : 1))))
+            }
+            return .handled
+        }
+        .accessibilityLabel(title)
+        .accessibilityValue(formattedValue)
+        .accessibilityAdjustableAction { direction in
+            slider.set(min(slider.range.upperBound, max(slider.range.lowerBound, value + (direction == .increment ? slider.step : -slider.step))))
+        }
+        .alert(title, isPresented: $typing) {
+            TextField(title, text: $input)
+            Button("Set") {
+                if let number = Double(input), number.isFinite { slider.set(dialRound(number, step: slider.step, within: slider.range)) }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
     }
 
     private var formattedValue: String {
@@ -2995,6 +3128,9 @@ private struct DialActionButton: View {
 private struct DialSpringControl: View {
     let title: String
     let control: DialResolvedSpring
+    @ObservedObject var panel: AnyDialPanelBox
+    let path: String
+    @State private var savedModes: [DialSpringEditorMode: DialSpring] = [:]
     @Binding var isExpanded: Bool
     let dividerVisibility: DialSectionDividerVisibility
 
@@ -3014,6 +3150,9 @@ private struct DialSpringControl: View {
                 selection: Binding(
                     get: { control.get().editorMode },
                     set: { mode in
+                        let old = control.get()
+                        savedModes[old.editorMode] = old
+                        if let previous = savedModes[mode] { control.set(previous); return }
                         switch mode {
                         case .simple:
                             control.set(control.get().updatingTime())
@@ -3027,19 +3166,27 @@ private struct DialSpringControl: View {
             switch control.get() {
             case let .time(duration, bounce):
                 DialSliderRow(title: "Duration", slider: slider(range: 0.1...1, step: 0.05, unit: "s", get: { duration }, set: { control.set(control.get().updatingTime(duration: $0)) }))
+                    .modifier(DialFieldLock(panel: panel, path: path + ".duration", title: "Duration"))
                 DialSliderRow(title: "Bounce", slider: slider(range: 0...1, step: 0.05, get: { bounce }, set: { control.set(control.get().updatingTime(bounce: $0)) }))
+                    .modifier(DialFieldLock(panel: panel, path: path + ".bounce", title: "Bounce"))
             case let .physics(stiffness, damping, mass):
                 DialSliderRow(title: "Stiffness", slider: slider(range: 1...1000, step: 1, get: { stiffness }, set: { control.set(control.get().updatingPhysics(stiffness: $0)) }))
+                    .modifier(DialFieldLock(panel: panel, path: path + ".stiffness", title: "Stiffness"))
                 DialSliderRow(title: "Damping", slider: slider(range: 1...100, step: 1, get: { damping }, set: { control.set(control.get().updatingPhysics(damping: $0)) }))
+                    .modifier(DialFieldLock(panel: panel, path: path + ".damping", title: "Damping"))
                 DialSliderRow(title: "Mass", slider: slider(range: 0.1...10, step: 0.1, get: { mass }, set: { control.set(control.get().updatingPhysics(mass: $0)) }))
+                    .modifier(DialFieldLock(panel: panel, path: path + ".mass", title: "Mass"))
             }
         }
     }
 }
 
-private struct DialTransitionControl: View {
+struct DialTransitionControl: View {
     let title: String
     let control: DialResolvedTransition
+    @ObservedObject var panel: AnyDialPanelBox
+    let path: String
+    @State private var savedModes: [DialTransitionMode: DialTransition] = [:]
     @Binding var isExpanded: Bool
     let dividerVisibility: DialSectionDividerVisibility
     let bezierFocusID: String?
@@ -3054,7 +3201,7 @@ private struct DialTransitionControl: View {
         ) {
             switch control.get() {
             case let .easing(_, bezier):
-                EasingVisualization(bezier: bezier)
+                EasingVisualization(bezier: bezier, set: setBezier)
                     .frame(height: 140)
             case let .spring(spring):
                 SpringVisualization(spring: spring)
@@ -3067,7 +3214,9 @@ private struct DialTransitionControl: View {
                 selection: Binding(
                     get: { control.get().mode },
                     set: { mode in
-                        control.set(control.get().switching(to: mode))
+                        let old = control.get()
+                        savedModes[old.mode] = old
+                        control.set(savedModes[mode] ?? old.switching(to: mode))
                     }
                 )
             )
@@ -3075,29 +3224,43 @@ private struct DialTransitionControl: View {
             switch control.get() {
             case let .easing(duration, bezier):
                 DialSliderRow(title: "x1", slider: slider(range: 0...1, step: 0.01, get: { bezier.x1 }, set: { updateBezier(x1: $0) }))
+                    .modifier(DialFieldLock(panel: panel, path: path + ".x1", title: "x1"))
                 DialSliderRow(title: "y1", slider: slider(range: -1...2, step: 0.01, get: { bezier.y1 }, set: { updateBezier(y1: $0) }))
+                    .modifier(DialFieldLock(panel: panel, path: path + ".y1", title: "y1"))
                 DialSliderRow(title: "x2", slider: slider(range: 0...1, step: 0.01, get: { bezier.x2 }, set: { updateBezier(x2: $0) }))
+                    .modifier(DialFieldLock(panel: panel, path: path + ".x2", title: "x2"))
                 DialSliderRow(title: "y2", slider: slider(range: -1...2, step: 0.01, get: { bezier.y2 }, set: { updateBezier(y2: $0) }))
+                    .modifier(DialFieldLock(panel: panel, path: path + ".y2", title: "y2"))
                 DialSliderRow(title: "Duration", slider: slider(range: 0.1...2, step: 0.05, unit: "s", get: { duration }, set: { updateDuration($0) }))
+                    .modifier(DialFieldLock(panel: panel, path: path + ".duration", title: "Duration"))
                 DialBezierRow(
                     bezier: bezier,
                     focusID: bezierFocusID,
                     onFocusChange: onTextEntryFocusChange
                 ) { newBezier in
-                    control.set(.easing(duration: duration, bezier: newBezier))
+                    setBezier(newBezier)
                 }
             case let .spring(spring):
                 switch spring {
                 case let .time(duration, bounce):
                     DialSliderRow(title: "Duration", slider: slider(range: 0.1...1, step: 0.05, unit: "s", get: { duration }, set: { updateSpringTime(duration: $0) }))
+                        .modifier(DialFieldLock(panel: panel, path: path + ".duration", title: "Duration"))
                     DialSliderRow(title: "Bounce", slider: slider(range: 0...1, step: 0.05, get: { bounce }, set: { updateSpringTime(bounce: $0) }))
+                        .modifier(DialFieldLock(panel: panel, path: path + ".bounce", title: "Bounce"))
                 case let .physics(stiffness, damping, mass):
                     DialSliderRow(title: "Stiffness", slider: slider(range: 1...1000, step: 10, get: { stiffness }, set: { updateSpringPhysics(stiffness: $0) }))
+                        .modifier(DialFieldLock(panel: panel, path: path + ".stiffness", title: "Stiffness"))
                     DialSliderRow(title: "Damping", slider: slider(range: 1...100, step: 1, get: { damping }, set: { updateSpringPhysics(damping: $0) }))
+                        .modifier(DialFieldLock(panel: panel, path: path + ".damping", title: "Damping"))
                     DialSliderRow(title: "Mass", slider: slider(range: 0.1...10, step: 0.1, get: { mass }, set: { updateSpringPhysics(mass: $0) }))
+                        .modifier(DialFieldLock(panel: panel, path: path + ".mass", title: "Mass"))
                 }
             }
         }
+    }
+
+    private func setBezier(_ value: DialBezier) {
+        updateBezier(x1: value.x1, y1: value.y1, x2: value.x2, y2: value.y2)
     }
 
     private func updateDuration(_ duration: Double) {
@@ -3112,10 +3275,10 @@ private struct DialTransitionControl: View {
             .easing(
                 duration: duration,
                 bezier: DialBezier(
-                    x1: x1 ?? bezier.x1,
-                    y1: y1 ?? bezier.y1,
-                    x2: x2 ?? bezier.x2,
-                    y2: y2 ?? bezier.y2
+                    x1: panel.locked(path + ".x1") ? bezier.x1 : x1 ?? bezier.x1,
+                    y1: panel.locked(path + ".y1") ? bezier.y1 : y1 ?? bezier.y1,
+                    x2: panel.locked(path + ".x2") ? bezier.x2 : x2 ?? bezier.x2,
+                    y2: panel.locked(path + ".y2") ? bezier.y2 : y2 ?? bezier.y2
                 )
             )
         )
@@ -3225,22 +3388,22 @@ private struct SpringVisualization: View {
                 var horizontal = Path()
                 horizontal.move(to: CGPoint(x: 0, y: horizontalY))
                 horizontal.addLine(to: CGPoint(x: width, y: horizontalY))
-                context.stroke(horizontal, with: .color(Color.white.opacity(0.08)), lineWidth: 1)
+                context.stroke(horizontal, with: .color(Color.primary.opacity(0.08)), lineWidth: 1)
 
                 var vertical = Path()
                 vertical.move(to: CGPoint(x: verticalX, y: 0))
                 vertical.addLine(to: CGPoint(x: verticalX, y: height))
-                context.stroke(vertical, with: .color(Color.white.opacity(0.08)), lineWidth: 1)
+                context.stroke(vertical, with: .color(Color.primary.opacity(0.08)), lineWidth: 1)
             }
 
             var midpoint = Path()
             midpoint.move(to: CGPoint(x: 0, y: height / 2))
             midpoint.addLine(to: CGPoint(x: width, y: height / 2))
-            context.stroke(midpoint, with: .color(Color.white.opacity(0.15)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+            context.stroke(midpoint, with: .color(Color.primary.opacity(0.15)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
 
             var curve = Path()
             curve.addLines(points)
-            context.stroke(curve, with: .color(Color.white.opacity(0.62)), lineWidth: 2)
+            context.stroke(curve, with: .color(Color.primary.opacity(0.62)), lineWidth: 2)
         }
         .background(DialRowBackground(cornerRadius: 8))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -3285,6 +3448,7 @@ private struct SpringVisualization: View {
 
 private struct EasingVisualization: View {
     let bezier: DialBezier
+    let set: (DialBezier) -> Void
 
     var body: some View {
         Canvas { context, size in
@@ -3295,23 +3459,45 @@ private struct EasingVisualization: View {
                 var horizontal = Path()
                 horizontal.move(to: CGPoint(x: 0, y: horizontalY))
                 horizontal.addLine(to: CGPoint(x: size.width, y: horizontalY))
-                context.stroke(horizontal, with: .color(Color.white.opacity(0.08)), lineWidth: 1)
+                context.stroke(horizontal, with: .color(Color.primary.opacity(0.08)), lineWidth: 1)
 
                 var vertical = Path()
                 vertical.move(to: CGPoint(x: verticalX, y: 0))
                 vertical.addLine(to: CGPoint(x: verticalX, y: size.height))
-                context.stroke(vertical, with: .color(Color.white.opacity(0.08)), lineWidth: 1)
+                context.stroke(vertical, with: .color(Color.primary.opacity(0.08)), lineWidth: 1)
             }
 
             var axis = Path()
             axis.move(to: .init(x: 0, y: size.height))
             axis.addLine(to: .init(x: size.width, y: 0))
-            context.stroke(axis, with: .color(Color.white.opacity(0.15)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+            context.stroke(axis, with: .color(Color.primary.opacity(0.15)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
 
             var curve = Path()
             let points = easingPoints(in: size)
             curve.addLines(points)
-            context.stroke(curve, with: .color(Color.white.opacity(0.62)), lineWidth: 2)
+            context.stroke(curve, with: .color(Color.primary.opacity(0.62)), lineWidth: 2)
+        }
+        .overlay {
+            GeometryReader { proxy in
+                ForEach(0..<2, id: \.self) { i in
+                    let w = proxy.size.width, h = proxy.size.height
+                    let x = (i == 0 ? bezier.x1 : bezier.x2) * w
+                    let y = min(h - 7, max(7, (1 - (i == 0 ? bezier.y1 : bezier.y2)) * h))
+                    Path { p in
+                        p.move(to: CGPoint(x: i == 0 ? 0 : w, y: i == 0 ? h : 0))
+                        p.addLine(to: CGPoint(x: x, y: y))
+                    }.stroke(.primary.opacity(0.45))
+                    Circle().fill(.primary).frame(width: 12, height: 12).frame(width: 36, height: 36)
+                        .contentShape(Rectangle()).position(x: min(w-6, max(6, x)), y: y)
+                        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("bezier")).onChanged { drag in
+                            var b = bezier
+                            let u = dialRound(drag.location.x / max(1,w), step: 0.01, within: 0...1)
+                            let v = dialRound(1 - drag.location.y / max(1,h), step: 0.01, within: -1...2)
+                            if i == 0 { b.x1 = u; b.y1 = v } else { b.x2 = u; b.y2 = v }
+                            set(b)
+                        })
+                }
+            }.coordinateSpace(name: "bezier")
         }
         .background(DialRowBackground(cornerRadius: 8))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -3351,12 +3537,13 @@ private func slider(
     DialResolvedSlider(range: range, step: step, unit: unit, get: get, set: set)
 }
 
-func dialCopyTextToPasteboard(_ text: String) {
+@discardableResult func dialCopyTextToPasteboard(_ text: String) -> Bool {
     #if canImport(UIKit)
     UIPasteboard.general.string = text
+    return true
     #elseif canImport(AppKit)
     NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(text, forType: .string)
+    return NSPasteboard.general.setString(text, forType: .string)
     #endif
 }
 
@@ -3368,46 +3555,12 @@ private extension Double {
 
 package func dialHexUsesExplicitAlpha(_ hex: String) -> Bool {
     let cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
-    return cleaned.count == 8
+    return cleaned.count == 8 || cleaned.count == 4
 }
 
 package func dialColor(from hex: String) -> Color? {
-    let cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
-    let length = cleaned.count
-
-    guard length == 3 || length == 6 || length == 8 else {
-        return nil
-    }
-
-    let expanded: String
-    if length == 3 {
-        expanded = cleaned.map { "\($0)\($0)" }.joined()
-    } else {
-        expanded = cleaned
-    }
-
-    var hexValue: UInt64 = 0
-    guard Scanner(string: expanded).scanHexInt64(&hexValue) else {
-        return nil
-    }
-
-    let red, green, blue, alpha: Double
-    switch expanded.count {
-    case 6:
-        red = Double((hexValue >> 16) & 0xFF) / 255
-        green = Double((hexValue >> 8) & 0xFF) / 255
-        blue = Double(hexValue & 0xFF) / 255
-        alpha = 1
-    case 8:
-        red = Double((hexValue >> 24) & 0xFF) / 255
-        green = Double((hexValue >> 16) & 0xFF) / 255
-        blue = Double((hexValue >> 8) & 0xFF) / 255
-        alpha = Double(hexValue & 0xFF) / 255
-    default:
-        return nil
-    }
-
-    return Color(.sRGB, red: red, green: green, blue: blue, opacity: alpha)
+    guard let color = DialRGBA(hex) else { return nil }
+    return Color(color.p3 ? .displayP3 : .sRGB, red: color.red, green: color.green, blue: color.blue, opacity: color.alpha)
 }
 
 package func dialHexString(from color: Color, prefersAlphaOutput: Bool = false) -> String? {
@@ -3422,10 +3575,10 @@ package func dialHexString(from color: Color, prefersAlphaOutput: Bool = false) 
         return nil
     }
 
-    let redValue = Int(round(red * 255))
-    let greenValue = Int(round(green * 255))
-    let blueValue = Int(round(blue * 255))
-    let alphaValue = Int(round(alpha * 255))
+    let redValue = Int(round(min(1, max(0, red)) * 255))
+    let greenValue = Int(round(min(1, max(0, green)) * 255))
+    let blueValue = Int(round(min(1, max(0, blue)) * 255))
+    let alphaValue = Int(round(min(1, max(0, alpha)) * 255))
 
     if prefersAlphaOutput || alphaValue < 255 {
         return String(format: "#%02X%02X%02X%02X", redValue, greenValue, blueValue, alphaValue)
@@ -3437,10 +3590,10 @@ package func dialHexString(from color: Color, prefersAlphaOutput: Bool = false) 
         return nil
     }
 
-    let redValue = Int(round(nsColor.redComponent * 255))
-    let greenValue = Int(round(nsColor.greenComponent * 255))
-    let blueValue = Int(round(nsColor.blueComponent * 255))
-    let alphaValue = Int(round(nsColor.alphaComponent * 255))
+    let redValue = Int(round(min(1, max(0, nsColor.redComponent)) * 255))
+    let greenValue = Int(round(min(1, max(0, nsColor.greenComponent)) * 255))
+    let blueValue = Int(round(min(1, max(0, nsColor.blueComponent)) * 255))
+    let alphaValue = Int(round(min(1, max(0, nsColor.alphaComponent)) * 255))
 
     if prefersAlphaOutput || alphaValue < 255 {
         return String(format: "#%02X%02X%02X%02X", redValue, greenValue, blueValue, alphaValue)

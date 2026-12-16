@@ -8,6 +8,7 @@ struct DialVersionStorage<Model: Codable & Equatable> {
         let baseName: String
         let presets: [DialPreset<Model>]
         let activeID: UUID?
+        var defaults: Model?
     }
 
     static var thumbnailLimit: Int { 256 * 1024 }

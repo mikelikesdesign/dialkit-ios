@@ -42,6 +42,7 @@ public final class SourceSaver {
         session.modelQualifier = Self.enclosingTypes(request.type ?? "")
         var siteFile: ParsedFile?
         var initialCall: FunctionCallExprSyntax?
+        var timeline: ExprSyntax?
         var initialProblem: String?
 
         // Only write for a real panel: the request must point at a DialPanelState call in a
@@ -53,7 +54,11 @@ public final class SourceSaver {
                 return Outcome(results: [], files: [], outsideProject: true)
             } else if let parsed = session.parsed(url) {
                 siteFile = parsed
-                if let call = Self.panelCall(in: parsed, line: request.line ?? 0) {
+                let site = Self.panelCall(in: parsed, line: request.line ?? 0)
+                if let call = site, call.calledExpression.trimmedDescription.split(separator: ".").last == "DialTimelineState" {
+                    timeline = call.arguments.first { $0.label?.text == "clips" }?.expression
+                    if timeline == nil { initialProblem = "missing timeline clips" }
+                } else if let call = site {
                     let initial = call.arguments.first(where: { $0.label?.text == "initial" })?.expression
                     if let declared = Self.modelTypeName(of: call, initial: initial) {
                         if !typeName.isEmpty, declared != typeName {
@@ -81,6 +86,10 @@ public final class SourceSaver {
         for edit in edits {
             if let initialProblem {
                 results.append(SaveResult(key: edit.key, path: edit.key, saved: false, reason: initialProblem))
+                continue
+            }
+            if let timeline, let file = siteFile {
+                results += session.writeTimeline(edit.new, old: edit.old, into: timeline, in: file, key: edit.key, path: edit.key, root: true)
                 continue
             }
             if let initialCall, let file = siteFile,
@@ -348,6 +357,7 @@ private final class Session {
             return replace(with: value ? "true" : "false")
 
         case let .string(value):
+            guard !value.lowercased().hasPrefix("data:image/") else { return skip("uploaded images stay local") }
             guard let literal = expression.as(StringLiteralExprSyntax.self),
                   literal.openingQuote.tokenKind == .stringQuote,
                   literal.segments.allSatisfy({ $0.is(StringSegmentSyntax.self) }) else {
@@ -398,9 +408,68 @@ private final class Session {
             }
             return results
 
-        case .null, .array:
+        case let .array(values):
+            guard case let .array(previous) = old, previous.count == values.count, (2...4).contains(values.count),
+                  values.allSatisfy({ if case .number = $0 { return true }; return false }) else {
+                return skip("expected a numeric pair or vector")
+            }
+            let elements: [ExprSyntax]
+            if let array = expression.as(ArrayExprSyntax.self) {
+                elements = array.elements.map(\.expression)
+            } else if let point = expression.as(FunctionCallExprSyntax.self),
+                      ["CGPoint", "CGPoint.init", ".init"].contains(point.calledExpression.trimmedDescription),
+                      point.arguments.compactMap({ $0.label?.text }) == ["x", "y"] {
+                elements = point.arguments.map(\.expression)
+            } else { return skip("expected an array literal or CGPoint") }
+            guard elements.count == values.count, elements.allSatisfy({ NumberLiteral($0) != nil }) else {
+                return skip("coordinates must be number literals")
+            }
+            for i in elements.indices where previous[i] != values[i] {
+                _ = write(values[i], old: previous[i], into: elements[i], in: file, typeHint: nil, key: key, path: path)
+            }
+            return [SaveResult(key: key, path: path, saved: true)]
+        case .null:
             return skip("DialKit can't write this kind of value yet")
         }
+    }
+
+    // Stay within the literal clips dictionary. Never follow a computed timeline
+    // into another declaration or rewrite the containing expression.
+    func writeTimeline(_ new: JSONValue, old: JSONValue, into expression: ExprSyntax, in file: ParsedFile,
+                       key: String, path: String, root: Bool = false) -> [SaveResult] {
+        func skip(_ path: String) -> [SaveResult] {
+            [SaveResult(key: key, path: path, saved: false, reason: "expected an explicit timeline literal")]
+        }
+        func child(_ name: String) -> ExprSyntax? {
+            if let dictionary = expression.as(DictionaryExprSyntax.self),
+               case let .elements(entries) = dictionary.content {
+                return entries.first { $0.key.trimmedDescription == SwiftLiteral.string(name) }?.value
+            }
+            guard !root, let call = expression.as(FunctionCallExprSyntax.self),
+                  ["DialClip", "DialStep", "DialTrack", ".init"].contains(call.calledExpression.trimmedDescription) else { return nil }
+            return call.arguments.first { $0.label?.text == name }?.expression
+        }
+        if root {
+            guard let target = child(key) else { return skip(path) }
+            return writeTimeline(new, old: old, into: target, in: file, key: key, path: path)
+        }
+        if case let .array(values) = new, case let .array(previous) = old,
+           let array = expression.as(ArrayExprSyntax.self), values.count == previous.count, values.count == array.elements.count {
+            let elements = Array(array.elements)
+            return values.indices.filter { values[$0] != previous[$0] }.flatMap { i in
+                writeTimeline(values[i], old: previous[i], into: elements[i].expression, in: file, key: key, path: "\(path)[\(i)]")
+            }
+        }
+        if case let .object(fields) = new, SwiftLiteral.motion(new) == nil, case let .object(previous) = old {
+            return fields.keys.sorted().filter { fields[$0] != previous[$0] }.flatMap { name -> [SaveResult] in
+                let subpath = path + "." + name
+                guard let target = child(name), let field = fields[name] else { return skip(subpath) }
+                return writeTimeline(field, old: previous[name] ?? .null, into: target, in: file, key: key, path: subpath)
+            }
+        }
+        guard !expression.is(DictionaryExprSyntax.self) else { return skip(path) }
+        if case .object = new, SwiftLiteral.motion(new) == nil { return skip(path) }
+        return write(new, old: old, into: expression, in: file, typeHint: nil, key: key, path: path)
     }
 
     // MARK: Writing files
@@ -543,7 +612,8 @@ private final class CallFinder: SyntaxVisitor {
         let called = node.calledExpression.trimmedDescription
         let base = called.split(separator: "<").first.map(String.init) ?? called
         let labels = Set(node.arguments.compactMap { $0.label?.text })
-        if base == "DialPanelState" || base.hasSuffix(".DialPanelState")
+        if base == "DialTimelineState" || base.hasSuffix(".DialTimelineState")
+            || base == "DialPanelState" || base.hasSuffix(".DialPanelState")
             || (labels.contains("initial") && labels.contains("controls")) {
             calls.append(node)
         }

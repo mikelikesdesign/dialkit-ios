@@ -13,8 +13,39 @@ public enum DialMode: String, CaseIterable {
     case inline
 }
 
+public enum DialAppearance {
+    case dark, light, system
+    func scheme(_ system: ColorScheme) -> ColorScheme {
+        switch self { case .dark: return .dark; case .light: return .light; case .system: return system }
+    }
+}
+
+// Resolve the scheme on the presenting panel. The sheet's native controls and
+// background need a presentation preference as well as the SwiftUI environment.
+private struct DialSheet<Sheet: View>: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @Binding var isPresented: Bool
+    let sheet: () -> Sheet
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: $isPresented) {
+            sheet().preferredColorScheme(scheme)
+        }
+    }
+}
+
+extension View {
+    func dialSheet<Sheet: View>(
+        isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> Sheet
+    ) -> some View {
+        modifier(DialSheet(isPresented: isPresented, sheet: content))
+    }
+}
+
 public struct DialRoot: View {
     @ObservedObject private var store: DialStore
+    private let theme: DialAppearance
+    private let productionEnabled: Bool
     private let position: DialPosition
     private let defaultOpen: Bool
     private let mode: DialMode
@@ -26,8 +57,12 @@ public struct DialRoot: View {
         position: DialPosition = .bottomRight,
         defaultOpen: Bool = false,
         mode: DialMode = .drawer,
-        storageID: String = "default"
+        storageID: String = "default",
+        theme: DialAppearance = .dark,
+        productionEnabled: Bool = false
     ) {
+        self.theme = theme
+        self.productionEnabled = productionEnabled
         self.position = position
         self.defaultOpen = defaultOpen
         self.mode = mode
@@ -41,8 +76,12 @@ public struct DialRoot: View {
         position: DialPosition = .bottomRight,
         storageID: String = "default",
         showsFAB: Bool = false,
-        isPresented: Binding<Bool>
+        isPresented: Binding<Bool>,
+        theme: DialAppearance = .dark,
+        productionEnabled: Bool = false
     ) {
+        self.theme = theme
+        self.productionEnabled = productionEnabled
         self.position = position
         self.defaultOpen = isPresented.wrappedValue
         self.mode = .drawer
@@ -54,7 +93,7 @@ public struct DialRoot: View {
 
     public var body: some View {
         Group {
-            if store.panels.isEmpty {
+            if (!productionEnabled && !_isDebugAssertConfiguration()) || store.panels.isEmpty {
                 EmptyView()
             } else if mode == .inline {
                 VStack(alignment: .leading, spacing: 12) {
@@ -74,6 +113,7 @@ public struct DialRoot: View {
                 )
             }
         }
+        .transformEnvironment(\.colorScheme) { $0 = theme.scheme($0) }
         .onAppear {
             // Look for dialkit-save before the drawer first opens, so Save is already
             // in place instead of appearing a moment later.

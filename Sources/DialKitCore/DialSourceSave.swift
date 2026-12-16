@@ -22,6 +22,15 @@ package enum DialJSON: Equatable, Codable, Sendable {
     case array([DialJSON])
     case object([String: DialJSON])
 
+    package var containsImageData: Bool {
+        switch self {
+        case .string(let value): return value.prefix(11).lowercased() == "data:image/"
+        case .array(let values): return values.contains(where: \.containsImageData)
+        case .object(let fields): return fields.values.contains(where: \.containsImageData)
+        default: return false
+        }
+    }
+
     package init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         if container.decodeNil() {
@@ -68,6 +77,8 @@ package struct DialSourceEdit: Equatable, Codable, Sendable {
     package let key: String
     package let old: DialJSON
     package let new: DialJSON
+
+    package var containsImageData: Bool { old.containsImageData || new.containsImageData }
 
     package init(key: String, old: DialJSON, new: DialJSON) {
         self.key = key

@@ -31,6 +31,39 @@ final class SourceSaverTests: XCTestCase {
                                                   panel: "Card", edits: edits))
     }
 
+    func testNumericArraysPointsAndComputedValues() throws {
+        let file = try write("Card.swift", """
+        let dial = DialPanelState(name: "Card", initial: Card(scale: [1.0, 2.0], pad: CGPoint(x: 0, y: 0), computed: [1, area()]), controls: [])
+        """)
+        let outcome = apply(file: file, line: 1, type: "Card", ["scale", "pad", "computed"].map {
+            SaveEdit(key: $0, old: .array([.number(1), .number(2)]), new: .array([.number(0.5), .number(3)]))
+        })
+        XCTAssertEqual(outcome.results.map(\.saved), [true, true, false])
+        XCTAssertTrue(try read("Card.swift").contains("scale: [0.5, 3.0], pad: CGPoint(x: 0.5, y: 3), computed: [1, area()]"))
+    }
+
+    func testDoesNotWriteUploadedImageBytes() throws {
+        let text = "let panel = DialPanelState(name: \"Card\", initial: Card(image: \"\"), controls: [])"
+        let view = try write("Image.swift", text)
+        let result = apply(file: view, line: 1, type: "Card", [
+            SaveEdit(key: "image", old: .string(""), new: .string("data:image/png;base64,AAAA"))
+        ])
+        XCTAssertEqual(result.results.map(\.saved), [false])
+        XCTAssertEqual(try read("Image.swift"), text)
+    }
+
+    func testTimelineEditsOnlyNamedLiteralClip() throws {
+        let file = try write("Timeline.swift", """
+        let timeline = DialTimelineState(name: "Hero", clips: ["rise": DialClip(at: 0, duration: 1.0, from: ["y": 4])])
+        """)
+        let outcome = apply(file: file, line: 1, type: "Dictionary", [
+            SaveEdit(key: "rise", old: .object(["at": .number(0), "from": .object(["y": .number(4)])]),
+                     new: .object(["at": .number(0.3), "from": .object(["y": .number(8)])]))
+        ])
+        XCTAssertEqual(outcome.results.map(\.saved), [true, true])
+        XCTAssertTrue(try read("Timeline.swift").contains("at: 0.3, duration: 1.0, from: [\"y\": 8]"))
+    }
+
     func testWritesStructDefaultsInAnotherFile() throws {
         try write("Model.swift", """
         struct CardModel: Codable, Equatable {

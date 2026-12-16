@@ -168,12 +168,16 @@ struct DialCopyAndSaveButtons: View {
         resetTask?.cancel()
         save = .saving
         let request = DialSourceRequest(op: "apply", file: site.file, line: site.line,
-                                        type: panel.modelTypeName, panel: panel.name, edits: edits)
+                                        type: panel.modelTypeName, panel: panel.name, edits: edits.filter { !$0.containsImageData })
         let started = ContinuousClock.now
         Task { @MainActor in
             let outcome: Result<DialSourceReply, Error>
             do {
-                outcome = .success(try await client.send(request))
+                if request.edits?.isEmpty == true {
+                    outcome = .success(DialSourceReply(results: []))
+                } else {
+                    outcome = .success(try await client.send(request))
+                }
             } catch {
                 outcome = .failure(error)
             }
@@ -189,7 +193,7 @@ struct DialCopyAndSaveButtons: View {
         switch outcome {
         case let .failure(error):
             showSave(.failed(detail: "Nothing could be saved: \(error.localizedDescription)"), for: Self.feedbackLong)
-            offerCopy(keys: nil, count: edits.count)
+            offerCopy(keys: Set(edits.map(\.key)), count: edits.count)
             haptic(.error)
             return
         case let .success(value):
@@ -197,12 +201,16 @@ struct DialCopyAndSaveButtons: View {
         }
         if let message = reply.error {
             showSave(.failed(detail: "Nothing could be saved: \(message)"), for: Self.feedbackLong)
-            offerCopy(keys: nil, count: edits.count)
+            offerCopy(keys: Set(edits.map(\.key)), count: edits.count)
             haptic(.error)
             return
         }
 
-        let results = reply.results ?? []
+        var results = reply.results ?? []
+        for edit in edits where !results.contains(where: { $0.key == edit.key }) {
+            results.append(.init(key: edit.key, path: edit.key, saved: false,
+                                 reason: edit.containsImageData ? "Uploaded images stay local" : "No result from the helper"))
+        }
         let savedKeys = Set(edits.map(\.key)).filter { key in
             let forKey = results.filter { $0.key == key }
             return !forKey.isEmpty && forKey.allSatisfy(\.saved)
@@ -219,7 +227,7 @@ struct DialCopyAndSaveButtons: View {
             haptic(.success)
         } else if written == 0 {
             showSave(.failed(detail: "Nothing could be saved:\n\(reasons)"), for: Self.feedbackLong)
-            offerCopy(keys: nil, count: skipped.count)
+            offerCopy(keys: Set(skipped.map(\.key)), count: skipped.count)
             haptic(.error)
         } else {
             let attempted = written + skipped.count
@@ -316,7 +324,12 @@ struct DialCopyAndSaveButtons: View {
     }
 
     private func offerCopy(keys: Set<String>?, count: Int) {
-        showCopy(.offer(keys: keys, count: count), for: Self.copyOffer)
+        let prompt = keys.map { panel.copyInstructionText(keys: $0) } ?? panel.copyInstructionText
+        if !prompt.isEmpty && dialCopyTextToPasteboard(prompt) {
+            showCopy(.copied(label: "Copied \(count)"), for: Self.feedbackShort)
+        } else {
+            showCopy(.offer(keys: keys, count: count), for: Self.copyOffer)
+        }
     }
 
     private func showCopy(_ face: CopyFace, for duration: Duration) {
